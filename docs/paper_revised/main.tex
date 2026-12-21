@@ -1,0 +1,751 @@
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{float}
+\floatstyle{ruled}
+\newfloat{algorithm}{t}{loa}
+\floatname{algorithm}{Algorithm}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage{color}
+\usepackage[hidelinks]{hyperref}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand\UrlFont{\color{blue}\rmfamily}
+\urlstyle{rm}
+
+% Avoid orphan/widow fragments while allowing natural LNCS page breaks
+\brokenpenalty=10000
+\clubpenalty=10000
+\raggedbottom
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\setcounter{topnumber}{4}
+\setcounter{totalnumber}{5}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.65}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.75}
+\setlength{\textfloatsep}{14pt plus 2pt minus 2pt}
+
+\begin{document}
+\ifdefined\XeTeXversion\special{pdf:minorversion 7}\fi
+
+\title{Text-Region Cross-Noise Consistency for LoRA Adaptation of DoSSR in Real-World Super-Resolution}
+\titlerunning{Text-Region Cross-Noise Consistency for DoSSR}
+
+\author{Nguyen-Anh Hoang\inst{1,2}\and
+Gia-Han Huynh-Tran\inst{1,2}\and
+Quang-Minh Ho\inst{1,2}\and
+Phan-Minh-Nhat Nguyen\inst{1,2}\and
+Trong-Thuan Nguyen\inst{1,2}}
+\authorrunning{N.-A. Hoang et al.}
+
+\institute{Faculty of Information Technology, University of Science, Ho Chi Minh City, Vietnam \and
+Vietnam National University, Ho Chi Minh City, Vietnam\\
+\email{\{hnanh2540,htghan2524,hqminh2512,npmnhat2523\}@apcs.fitus.edu.vn}\\
+\email{ntthuan@ailab.hcmus.edu.vn}}
+
+\maketitle
+
+\begin{abstract}
+Diffusion models can produce sharp images while changing the text on a sign from one random seed to another. We test whether a consistency loss inside text boxes improves recognition accuracy and stability in real-world $4\times$ super-resolution. We adapt DoSSR using Low-Rank Adaptation (LoRA) and penalize differences between two latent predictions in these boxes. Inference uses the learned adapters and the original five-step sampler without text annotations.
+
+We evaluate optical character recognition (OCR) over ten seeds, focusing on boxes read correctly in the high-resolution reference. On held-out Real-CE, adding masked consistency to text-weighted LoRA reduced box error by $1.67$ and $1.63$ percentage points for the two training seeds at an inference scale of $0.75$. Both runs also showed lower disagreement. The box error advantage did not hold consistently against unadapted DoSSR.
+
+On RealSRVal, the adapter trained with seed $231$ at the same scale reduced disagreement from $33.01\%$ to $23.65\%$ relative to unadapted DoSSR. Box error rose from $69.02\%$ to $69.51\%$, and the fraction of boxes with the same incorrect reading across all seeds increased from $16.08\%$ to $32.17\%$. These results show why agreement across seeds needs to be evaluated alongside recognition errors.
+
+\keywords{Real-world super-resolution \and Scene text restoration \and Diffusion models \and Low-rank adaptation \and Cross-noise consistency}
+\end{abstract}
+
+\section{Introduction}
+
+\subsection{Problem Statement}
+\paragraph{Definition.}
+A restored sign can look sharp yet display the wrong word. In real-world $4\times$ super-resolution (SR), we estimate a $512\times512\times3$ image $\hat I_{\text{SR}}=G_\theta(I_{\text{LR}},\epsilon)$ from a degraded $128\times128\times3$ low-resolution (LR) image and a noise draw $\epsilon$. For a fixed input, changing the seed may change the appearance of letters (Fig.~\ref{fig:problemflow}). We use annotated boxes $\{B_i\}_{i=1}^N$ and transcripts $y_i$ to evaluate two properties of these outputs. How often does optical character recognition (OCR) recover the reference text, and how often does the reading change across seeds?
+
+\begin{figure}[t]
+\centering
+\begingroup
+\setlength{\tabcolsep}{2.0pt}
+\footnotesize
+\begin{tabular}{@{}cccc@{}}
+\includegraphics[width=0.235\linewidth]{Figures/fig1_lr_eduroam.png} &
+\includegraphics[width=0.235\linewidth]{Figures/fig1_seed46_eduroam.png} &
+\includegraphics[width=0.235\linewidth]{Figures/fig1_seed48_eduroam.png} &
+\includegraphics[width=0.235\linewidth]{Figures/fig1_hr_eduroam.png} \\
+(a) LR ($4\times$ bicubic) &
+(b) Base seed~46 &
+(c) Base seed~48 &
+(d) HR ground truth \\
+\scriptsize Input ($128^2\to 512^2$) &
+\scriptsize Reconstruction 1 &
+\scriptsize Reconstruction 2 &
+\scriptsize Target: ``\texttt{eduroam}''
+\end{tabular}
+\endgroup
+\caption{Base DoSSR reconstructions of the same \texttt{RealSRVal\_crop128} input (\texttt{Canon\_001\_LR4}) with two evaluation seeds. The high-resolution (HR) reference reads \texttt{eduroam}.}
+\label{fig:problemflow}
+\end{figure}
+
+\paragraph{Applications.}
+A single misread letter or digit on a street sign or scanned document can change a name, price or address.
+
+\paragraph{Challenges.}
+Whole-image measures such as PSNR, SSIM and LPIPS summarize differences across a crop. A small text region may contribute little to these scores. Conversely, a model can produce the same incorrect text on every run. We therefore evaluate accuracy, agreement and image quality separately. We also require the restoration model to work without text annotations at inference.
+
+\subsection{Research Scope}
+We ask whether a consistency loss inside text boxes reduces OCR errors and disagreement across seeds without reducing image quality. We adapt DoSSR~\cite{cui2024dossr} using Low-Rank Adaptation (LoRA) on Real-CE~\cite{ma2023realce}. We evaluate on the official validation split and on RealSRVal, keeping the decoder, empty prompt and five-step sampler fixed across DoSSR variants. We measure OCR accuracy. Human readability remains untested.
+
+\subsection{Contributions}
+We investigate this question in three steps.
+\begin{enumerate}
+    \item We examine how DoSSR mixes LR and HR information during training and compare two timestep ranges on internal validation data.
+    \item We implement a masked consistency loss for two noise draws and compute the gradient in two passes to avoid storing both computation graphs together.
+    \item We compare adapters with and without consistency and distinguish correct agreement from repeated OCR errors. On Real-CE, masked consistency lowered box error and disagreement relative to text-weighted LoRA for both training seeds tested at the reduced scale. On RealSRVal, lower disagreement relative to Base DoSSR did not translate into lower box error.
+\end{enumerate}
+
+\section{Literature Review}\label{sec:literature}
+
+\subsection{Real-World Image Super-Resolution with Diffusion Priors}
+Real-ESRGAN~\cite{wang2021realesrgan} learns blind super-resolution from synthetically degraded images. Latent diffusion models~\cite{rombach2022ldm} offer a generative prior for restoring details, and ControlNet~\cite{zhang2023controlnet} provides a way to condition generation on spatial information. Restoration methods use these priors in different ways. StableSR~\cite{wang2024stablesr} uses timestep-aware conditioning, DiffBIR~\cite{lin2024diffbir} separates degradation removal from synthesis, and SeeSR~\cite{wu2024seesr} uses semantic guidance. DoSSR~\cite{cui2024dossr} uses a domain-shift diffusion process that starts from the LR input. We use its five-step sampler throughout the DoSSR comparisons.
+
+\subsection{Output Stability and Seed Sensitivity in Diffusion SR}
+Different noise draws can change fine details such as letter strokes. CCSR~\cite{sun2024ccsr} uses diffusion to recover structure and an adversarially fine-tuned decoder to enhance details. PNFS~\cite{jiang2025pnfs} predicts discrepancies associated with candidate noise maps and combines noise elements before sampling. These methods motivate a question about measurement. If the image varies less across seeds, does OCR also return the same text more often?
+
+\subsection{Scene-Text Super-Resolution and Parameter-Efficient Adaptation}
+TextZoom~\cite{wang2020textzoom} provides paired text crops, while Real-CE~\cite{ma2023realce} includes Chinese and English text in real scenes. TATT~\cite{ma2022tatt} uses text attention to address spatial deformation in word images. TADiSR~\cite{hu2025tadisr} combines attention adaptation using LoRA~\cite{hu2022lora} with interacting image restoration and segmentation decoders. Our experiments use box annotations to define training losses and retain the DoSSR decoder.
+
+\paragraph{Research Gap.}
+Table~\ref{tab:related} compares prior methods with our approach. We study whether adding a consistency term to text-weighted reconstruction improves both OCR accuracy and agreement across seeds. We keep the DoSSR sampler fixed and use text boxes for training and scoring only.
+
+\begin{table}[t]
+\centering
+\caption{How related methods address image stability or text restoration.}
+\label{tab:related}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.95cm}>{\raggedright\arraybackslash}p{2.95cm}>{\raggedright\arraybackslash}p{2.75cm}>{\raggedright\arraybackslash}p{3.25cm}}
+\toprule
+Method & Core Mechanism & Inference Change & Difference from Ours \\
+\midrule
+CCSR~\cite{sun2024ccsr} & Structure recovery and detail synthesis & Fine-tuned decoder & Focuses on image content stability \\
+PNFS~\cite{jiang2025pnfs} & Predicts noise discrepancies & Fuses candidate noise maps & Changes the initial noise \\
+TADiSR~\cite{hu2025tadisr} & Text-aware attention and segmentation & Joint decoders & Learns a text segmentation task \\
+\textbf{Ours (LoRA~3)} & Text-weighted reconstruction and masked consistency & Learned adapters, five steps & Measures OCR errors and agreement across seeds \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\section{Approach}
+
+\subsection{Overview}
+We adapt pretrained DoSSR~\cite{cui2024dossr} to reduce variation in reconstructed text across random seeds. We freeze the base model (Stable Diffusion~2.1~\cite{rombach2022ldm,stabilityai2022sd21}, ControlNet~\cite{zhang2023controlnet}, and Real-ESRNet~\cite{wang2021realesrgan}) and train rank-$8$ LoRA adapters in selected attention layers.
+
+For LoRA~3, we sample a timestep $t \le 499$ and compare clean latent predictions for two different noise draws. We give more weight to reconstruction errors in annotated text regions and penalize differences between the two predictions within those regions using $\mathcal{L}_{\text{cons}}^{\text{mask}}$. At inference, we retain the learned adapters and use the five-step DoSSR sampler. The model requires only the LR image and an empty prompt, with no HR target or text boxes (Fig.~\ref{fig:pipeline} and Table~\ref{tab:io_contract}).
+
+\begin{figure}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.45cm and 0.40cm,
+    box/.style={draw, rounded corners=3pt, minimum height=0.64cm, align=center, font=\footnotesize, inner sep=3pt, fill=white},
+    basebox/.style={box, fill=gray!8, draw=gray!55!black},
+    modbox/.style={box, fill=blue!6, draw=blue!50!black},
+    lossbox/.style={box, fill=orange!8, draw=orange!60!black},
+    infbox/.style={box, fill=green!6, draw=green!45!black},
+    arr/.style={-{Stealth[length=1.7mm]}, thick}
+]
+% Training pipeline
+\node[basebox] (in_lr) {LR ($128^2$)\\+ HR ($512^2$)};
+\node[modbox, right=0.40cm of in_lr] (tgate) {Sample $t{\le}499$\\$\epsilon_a,\epsilon_b$};
+\node[modbox, right=0.40cm of tgate] (unet) {DoSSR + LoRA\\$r{=}8$; $\hat{x}_0^{(a)}, \hat{x}_0^{(b)}$};
+\node[lossbox, right=0.40cm of unet] (rec) {$\mathcal{L}_{\text{rec}}(w_{\text{rec}}, x_0)$\\All cells};
+\node[modbox, right=0.40cm of rec] (upd) {AdamW\\LoRA update};
+
+\node[lossbox, below=0.55cm of unet] (cons) {$\mathcal{L}_{\text{cons}}^{\text{mask}}(M_{\text{lat}})$\\Masked cells};
+\node[modbox, right=0.55cm of cons] (mask) {HR Boxes $\to M_{\text{lat}}$\\($64^2$, Train Only)};
+
+\draw[arr] (in_lr) -- (tgate);
+\draw[arr] (tgate) -- (unet);
+\draw[arr] (unet) -- (rec);
+\draw[arr] (rec) -- (upd);
+\draw[arr] (unet.south) -- (cons.north);
+\draw[arr] (mask.west) -- (cons.east);
+\draw[arr] (rec.south |- mask.north) -- node[right, font=\scriptsize, inner sep=1.5pt] {$w_{\text{rec}}$} (rec.south);
+\draw[arr] (cons.south) -- ++(0,-0.25) -| (upd.south);
+
+\node[font=\footnotesize\bfseries, anchor=south west] at ([yshift=0.14cm]in_lr.west |- unet.north) {(a) Training LoRA~3 with two noise draws};
+
+% Inference pipeline
+\node[font=\footnotesize\bfseries, anchor=north west, inner sep=0pt] (lblb) at ([yshift=-0.55cm]in_lr.west |- cons.south) {(b) Inference with the learned adapters};
+\node[infbox, below=0.32cm of lblb.south west, anchor=north west] (tlr) {Test LR ($128^2$)\\Prompt \texttt{""}};
+\node[infbox, right=0.35cm of tlr] (tprep) {Real-ESRNet\\+ $E_{\text{cond}}$};
+\node[infbox, right=0.35cm of tprep] (tsamp) {5-Step \texttt{SpacedSampler}\\$t{\in}\{499,399,299,200,100\}$\\DoSSR + LoRA};
+\node[infbox, right=0.35cm of tsamp] (tout) {SR ($512^2$)\\No mask};
+
+\draw[arr] (tlr) -- (tprep);
+\draw[arr] (tprep) -- (tsamp);
+\draw[arr] (tsamp) -- (tout);
+\end{tikzpicture}}
+\caption{LoRA~3 training and inference. During training, the same text mask weights the reconstruction loss and selects the cells used for consistency. At inference, DoSSR~\cite{cui2024dossr} uses the learned adapters without the mask.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Inputs and use of supervision for the three LoRA variants. HR images and boxes are also used for evaluation after inference.}
+\label{tab:io_contract}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{2.85cm}>{\raggedright\arraybackslash}p{2.85cm}}
+\toprule
+Phase & Inputs Received & HR / Text Box Usage & Sampling / Objective \\
+\midrule
+Training (LoRA~1--3) & LR ($128^2$), HR ($512^2$), boxes, empty prompt & HR target for all variants. Boxes weight the loss in LoRA~2 and~3. & Two noise draws ($\epsilon_a,\epsilon_b$), two-pass backward \\
+Inference (validation and held-out) & LR ($128^2$), empty prompt & No HR image or boxes supplied to the model & Five steps with \texttt{SpacedSampler} ($499\to 100$) \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsection{Methodological Details}
+
+\paragraph{Adopted DoSSR Forward Model and \texttt{trunc\_12} Schedule Audit.}
+During training, we normalize the HR target to $[-1,1]$ and upsample the LR image to $512\times512$ by bicubic interpolation, with values in $[0,1]$. DoSSR encodes the target as $x_0 = 0.18215\,E(\text{HR})$ and the upsampled input as $\hat{x}_{\text{LR}} = 0.18215\,E_{\text{cond}}(\allowbreak\text{RealESRNet}\allowbreak(\text{LR}))$. Both latents have shape $B\times 4\times 64\times 64$, where $B$ denotes the batch size.
+
+The shift coefficient $\eta_t$ controls the mixture of the two latents. The noise schedule $\bar{\alpha}_t$ controls how much of this mixture is retained when Gaussian noise $\epsilon \sim \mathcal{N}(0,I)$ is added. With an empty CLIP prompt $c$, DoSSR's \texttt{predict\_\allowbreak x0\_\allowbreak out\_mix} estimates the clean latent $\hat{x}_0(\epsilon)$ using the predicted noise $\hat{\epsilon}_\theta$:
+\begin{align}
+x_{\text{rect}}(t) &= \eta_t\,\hat{x}_{\text{LR}} + (1 - \eta_t)\,x_0, \label{eq:xrect} \\
+x_t(\epsilon) &= \sqrt{\bar{\alpha}_t}\,x_{\text{rect}}(t) + \sqrt{1 - \bar{\alpha}_t}\,\epsilon, \label{eq:xt} \\
+\hat{x}_0(\epsilon) &= \frac{1}{\sqrt{\bar{\alpha}_t}}\,x_t(\epsilon) - \sqrt{\frac{1}{\bar{\alpha}_t} - 1}\;\hat{\epsilon}_\theta\!\left(x_t(\epsilon), t, c\right). \label{eq:x0hat}
+\end{align}
+
+We examined the \texttt{trunc\_12} schedule ($T=1000$, $t_1=500$) to choose the training timestep range. For $0\le t\le499$, $\eta_t = \frac{1}{2}(1-\cos(\pi s_t))$, where $s_t$ increases linearly from $0.001$ to $0.999$. The coefficient of $x_0$ in Eq.~\eqref{eq:xrect} decreases to approximately $2.47\times10^{-6}$ at $t=499$. For $500\le t\le999$, $\eta_t=1$ and $x_{\text{rect}}(t)=\hat{x}_{\text{LR}}$ (Table~\ref{tab:schedule}). The HR latent is still the reconstruction target even when it no longer contributes to this mixture.
+
+The five-step \texttt{SpacedSampler} evaluates the model at $t \in \{499,\allowbreak399,\allowbreak299,\allowbreak200,\allowbreak100\}$. We sample $t \sim \mathcal{U}\{0,\dots,499\}$ during training. This range includes all five inference timesteps and keeps the HR coefficient positive in the mixture.
+
+\begin{table}[t]
+\centering
+\caption{Coefficients of the DoSSR \texttt{trunc\_12} schedule at selected timesteps, computed in float64 and rounded for display. The first row gives the HR weight in the latent mixture, and the second gives the weight of the mixture after noise is added.}
+\label{tab:schedule}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccccc}
+\toprule
+$t$ & $0$ & $100$ & $200$ & $299$ & $399$ & $499$ & $500$ & $999$ \\
+\midrule
+$1-\eta_t$ & $1.0000$ & $0.9036$ & $0.6530$ & $0.3470$ & $0.0964$ & $0.0000^\dagger$ & $0.0000$ & $0.0000$ \\
+$\sqrt{\bar{\alpha}_t}$ & $0.9996$ & $0.9456$ & $0.8682$ & $0.7695$ & $0.6528$ & $0.5269$ & $0.5257$ & $0.0683$ \\
+\bottomrule
+\multicolumn{9}{@{}l}{\scriptsize ${}^\dagger\text{Rounded value: }2.47\times 10^{-6}\text{ }(s_{499}=0.999).$}
+\end{tabular}
+\endgroup
+\end{table}
+
+\paragraph{LoRA Adapter Injection.}
+We insert LoRA adapters~\cite{hu2022lora} into the query, key, value, and output projections (\texttt{.to\_q}, \texttt{.to\_k}, \texttt{.to\_v}, and \texttt{.to\_out.0}) of attention layers in \texttt{control\_model} and the UNet \texttt{output\_blocks}. For an input $h$, \texttt{LoRALinear} adds a low-rank update to the frozen layer output:
+\[
+h' = W_0 h + \frac{\alpha}{r} B A h.
+\]
+We use rank $r=8$, scaling parameter $\alpha=16$, and no dropout. We initialize $A$ with Kaiming uniform initialization and set $B=\mathbf{0}$, so the adapter initially contributes zero. The adapters add $1{,}659{,}904$ trainable parameters across $256$ tensors, about $0.12\%$ of the base model's approximately $1{,}330\text{M}$ parameters.
+
+\paragraph{Training-Only HR Text Mask Construction.}
+For each $512\times512$ HR training crop, we mark pixels inside the annotated rectangles $\{(x_i,y_i,w_i,h_i)\}$ to form a binary mask $M_{\text{HR}} \in \{0,1\}^{B\times 1\times 512\times 512}$. We apply \texttt{adaptive\_max\_pool2d} to obtain $M_{\text{lat}} \in \{0,1\}^{B\times 1\times 64\times 64}$. A latent cell is marked if at least one pixel in its $8\times8$ region lies inside a box. The mask can therefore include background pixels around the characters.
+
+\subsection{Learning Objectives and Optimization}
+
+\paragraph{Reconstruction and Consistency Losses.}
+For each minibatch, we use the same $t \sim \mathcal{U}\{0,\dots,499\}$ and independent Gaussian noise draws $\epsilon_a,\epsilon_b$ to obtain predictions $p_a=\hat{x}_0^{(a)}$ and $p_b=\hat{x}_0^{(b)}$. Let $N$ be the number of latent elements across the batch, including channels. We broadcast $M_{\text{lat}}$ across the $C=4$ channels and set $w_{\text{rec}}=1+(\alpha_{\text{text}}-1)M_{\text{lat}}$, with $\alpha_{\text{text}}=1$ for LoRA~1 and $5$ for LoRA~2 and~3. We average the weighted absolute errors over all elements and both predictions:
+\begin{equation}
+\ell(p)=\frac{1}{N}\big\|w_{\text{rec}}\odot(p-x_0)\big\|_1,\qquad
+\mathcal{L}_{\text{rec}}=\tfrac12\big(\ell(p_a)+\ell(p_b)\big).
+\end{equation}
+
+We minimize $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{rec}} + \lambda_{\text{cons}}\,\mathcal{L}_{\text{cons}}$. With $D=|p_a-p_b|$ and $S=C\sum_{n,h,w}M_{\text{lat}}^{(n,1,h,w)}$, the two consistency variants are
+\begin{align}
+\mathcal{L}_{\text{cons}}^{\text{wt}} &= \frac{1}{N}\big\|(1+4M_{\text{lat}})\odot D\big\|_1, \\
+\mathcal{L}_{\text{cons}}^{\text{mask}} &= \frac{\big\|M_{\text{lat}}\odot D\big\|_1}{S}\quad (S>0).
+\end{align}
+We set the mask-only loss to zero when $S=0$. The weighted variant penalizes differences across the full latent grid, with five times the weight inside boxes. LoRA~3 uses the mask-only variant to restrict the penalty to marked cells. The variants differ in both spatial coverage and normalization.
+
+\paragraph{Two-Pass Backpropagation.}
+Algorithm~\ref{alg:twopass} computes the two branches of the gradient sequentially. For each branch, the other prediction is detached and treated as constant. With consistency enabled, we first evaluate branch $b$ without tracking gradients and recompute it for the second backward pass using the same noise and timestep. The model runs in evaluation mode with dropout disabled. Each branch contributes half of its reconstruction gradient and its own derivative of the consistency term. This avoids retaining both computation graphs at once.
+
+In FP32 checks against joint backpropagation, the maximum absolute gradient difference was $1.49\times10^{-8}$ in the CPU toy test and $1.93\times10^{-7}$ for the \texttt{ControlLDM} LoRA parameters (relative $L_2$ difference $2.08\times10^{-5}$). These checks cover the tested inputs and precision.
+
+\begin{algorithm}[t]
+\caption{Two backward passes per minibatch and one AdamW update per $G$ minibatches (\texttt{run\_two\_noise\_step} and the training loop).}
+\label{alg:twopass}
+\footnotesize
+\textbf{Input:} Preprocessed HR latent $x_0$, LR condition $\hat{x}_{\text{LR}}$, training mask $M_{\text{lat}}$, LoRA parameters $\theta$, loss weight $\lambda_{\text{cons}}$, accumulation factor $G=4$. \\
+\textbf{Output:} Accumulated gradients and, after $G$ minibatches, updated $\theta$. Omit the consistency terms when $\lambda_{\text{cons}}=0$.
+\begin{enumerate}
+\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+    \item Sample $t \sim \mathcal{U}\{0,\dots,499\}$ and independent noises $\epsilon_a, \epsilon_b \sim \mathcal{N}(0,I)$.
+    \item Compute noisy latents $x_t^{(a)}, x_t^{(b)}$ via Eqs.~(\ref{eq:xrect})--(\ref{eq:xt}) under \texttt{trunc\_12}.
+    \item If $\lambda_{\text{cons}}>0$, compute $\tilde{x}_0^{(b)}$ for noise $\epsilon_b$ under \texttt{torch.no\_grad} using Eq.~\eqref{eq:x0hat}.
+    \item \textbf{Pass 1.} Compute $p_a$ with gradients enabled and cache $\tilde{x}_0^{(a)}=\text{detach}(p_a)$.
+    \item Backpropagate $\big(\tfrac{1}{2}\ell(p_a) + \lambda_{\text{cons}}\mathcal{L}_{\text{cons}}(p_a,\tilde{x}_0^{(b)}, M_{\text{lat}})\big)/G$ and release the first graph.
+    \item \textbf{Pass 2.} Compute $p_b$ with gradients enabled using the original $\epsilon_b$.
+    \item Backpropagate $\big(\tfrac{1}{2}\ell(p_b) + \lambda_{\text{cons}}\mathcal{L}_{\text{cons}}(p_b,\tilde{x}_0^{(a)}, M_{\text{lat}})\big)/G$ and release the second graph.
+    \item After $G=4$ minibatches, clip the accumulated gradient to a maximum $L_2$ norm of $1.0$, update $\theta$ with AdamW, and clear the gradients.
+\end{enumerate}
+\end{algorithm}
+
+\section{Experiments}
+
+\subsection{Datasets}
+We use paired $128\times128$ LR and $512\times512$ HR crops from two datasets (Table~\ref{tab:datasets}). A box is HR-solvable if OCR on the HR crop matches its normalized reference transcript.
+\begin{itemize}
+    \item \textbf{Real-CE}~\cite{ma2023realce} provides street scenes with polygon text annotations. We split the $645$ distinct scene IDs in \texttt{RealCE/train} into $516$ training and $129$ internal validation scenes. The two ID lists are disjoint. We use two internal validation subsets, a text-rich set for tuning and checkpoint selection (\texttt{Val-30}) and a set balanced by scene script for diagnostics (\texttt{Bal-60}). We evaluate separately on the $300$ pairs in the official \texttt{RealCE/val} split. Of the HR-solvable boxes, $35/63$ in Val-30 contain Chinese, Japanese or Korean (CJK) characters, compared with $0/258$ in the official split.
+    \item \textbf{RealSRVal\_crop128} (packaged in StableSR~\cite{wang2024stablesr} from RealSR~\cite{cai2019realsr}, hereafter \texttt{RealSRVal}) contains $100$ real Canon and Nikon camera pairs. We manually annotated $25$ text-positive scenes ($193$ readable boxes, $143$ HR-solvable across $20$ scenes, $0$ CJK) for cross-dataset evaluation.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Dataset roles and counts. All and Solv refer to readable and HR-solvable boxes. Scene counts for the two evaluation sets refer to scenes with boxes in each subset.}
+\label{tab:datasets}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{2.0pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+Dataset / Split & Pairs & \begin{tabular}{@{}c@{}}Boxes\\(All / Solv)\end{tabular} & \begin{tabular}{@{}c@{}}Solv\\(CJK / Lat.)\end{tabular} & \begin{tabular}{@{}c@{}}Scenes\\(All / Solv)\end{tabular} & Role \\
+\midrule
+Real-CE Int.\ Train & 516 & Masks & Mixed & 516 / --- & LoRA training \\
+Real-CE Val-30 & 30 & 154 / 63 & 35 / 16 & 30 (of 129) & Selection \\
+Real-CE Bal-60 & 60 & 220 / 87 & Mixed$^\ddagger$ & 60 (of 129) & Scale / Cos. \\
+Real-CE Held-Out & 300 & 754 / 258 & 0 / 215 & 237 / 100 & Evaluation \\
+RealSRVal\_crop128 & 100 & 193 / 143 & 0 / 121 & 25 / 20 & Cross-dataset \\
+\bottomrule
+\multicolumn{6}{@{}p{\linewidth}@{}}{\raggedright\scriptsize Solv boxes without CJK or Latin letters number $12$ (Val-30), $43$ (Real-CE held-out) and $22$ (RealSRVal).} \\
+\multicolumn{6}{@{}p{\linewidth}@{}}{\raggedright\scriptsize On the two evaluation sets, $30/73$ and $22/44$ boxes containing digits also contain Latin letters.} \\
+\multicolumn{6}{@{}p{\linewidth}@{}}{\raggedright\scriptsize All $645$ \texttt{RealCE/train} pairs correspond to $645$ distinct scene IDs ($516$ train $+ 129$ val).} \\
+\multicolumn{6}{@{}p{\linewidth}@{}}{\raggedright\scriptsize ${}^\ddagger$\texttt{Bal-60} has $30$ Latin + $30$ CJK scenes ($115$ CJK / $105$ Lat./num boxes in total).}
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsection{Evaluation Protocol}
+\paragraph{Metrics.}
+For each stochastic method, we reconstruct each LR image with $K=10$ evaluation seeds ($42$--$51$). We crop the annotated boxes and run RapidOCR~\cite{rapidocr2021} with \texttt{--rec-only}, \texttt{--rotate-vertical} and \texttt{--upscale 2}. We apply Unicode NFKC normalization, trim surrounding whitespace and ASCII punctuation, collapse internal whitespace and lowercase both predictions and references. We report results on all readable boxes and on the fixed HR-solvable subset. Here $N$ counts boxes in the chosen subset, $y_b$ is the normalized reference and $\hat T_k(b)$ is the OCR prediction for box $b$ and seed $k$.
+\begin{enumerate}
+    \item \textbf{Box Error Rate ($\text{BoxErr} \downarrow$, primary):} Fraction of normalized box transcripts that differ from ground truth, $\frac{1}{NK}\sum_{b,k}\mathbf{1}(\hat{T}_k(b) \ne y_b)$.
+    \item \textbf{Mean Character Error Rate ($\text{CER} \downarrow$).} We average the normalized edit distance $\text{edit}(\hat{T}_k(b), y_b)/\max(1,|y_b|)$ over all boxes and seeds, giving each box equal weight.
+    \item \textbf{Cross-Seed Disagreement ($\text{Disag} \downarrow$).} For each box, we compute the fraction of the $\binom{10}{2}=45$ seed pairs with different normalized predictions, then average over boxes. We also report the fractions of boxes read correctly on all seeds (\texttt{All10 OK}) or identically but incorrectly on all seeds (\texttt{All10 SameW}). \texttt{Empty OCR} is the fraction of individual predictions that are empty. These measures can overlap.
+    \item \textbf{Whole-patch fidelity and spread.} We compare SR with HR using peak signal-to-noise ratio ($\text{PSNR}_Y$) and structural similarity ($\text{SSIM}_Y$~\cite{wang2004ssim}) on BT.601 luminance, and AlexNet LPIPS~\cite{krizhevsky2012alexnet,zhang2018lpips} for perceptual distance. Higher PSNR and SSIM and lower LPIPS indicate closer agreement with HR. Across seed pairs, we measure mean absolute pixel differences (\texttt{pair\_px}, $0$--$255$ scale) and perceptual distance (\texttt{pair\_lpips}). Lower spread indicates more similar outputs.
+\end{enumerate}
+
+\paragraph{Baselines and Statistical Testing.}
+We compare Base DoSSR with LoRA~1 (uniform reconstruction weights), LoRA~2 (text-weighted reconstruction) and LoRA~3 (the same reconstruction loss plus mask-only consistency, $\lambda_{\text{cons}}=0.2$). We set $\lambda_{\text{cons}}=0$ for LoRA~1 and~2. The inference scale $\gamma$ multiplies the learned LoRA residual. We report full strength ($1.00$) and a reduced scale ($0.75$) selected on Bal-60. Training seed $231$ (\texttt{s231}) covers all three variants. We also evaluated LoRA~2 and~3 with training seed $777$ (\texttt{s777}) at the reduced scale. The full-scale comparison includes LoRA~3 for both seeds.
+
+Bicubic $\times4$ and OCR on HR images provide deterministic references. We also evaluated six-step CCSR-v2~\cite{sun2024ccsr} with the same ten evaluation seeds and scoring scripts in a separate environment (Python~3.10, PyTorch~2.2.2, \texttt{diffusers}~0.21.4).
+
+We group OCR records by image and box ID, aggregate the ten predictions per box and pair corresponding boxes across methods. For image metrics we pair the corresponding images. We draw scenes with replacement $2{,}000$ times per comparison, keeping all paired observations in each sampled scene together. Each replicate averages differences over the sampled boxes or images. We use the 2.5th and 97.5th percentiles as a $95\%$ confidence interval (CI). These intervals describe uncertainty across scenes for fixed runs. An interval containing zero leaves the direction uncertain and does not establish equivalence.
+
+\subsection{Experimental Settings}
+Table~\ref{tab:hyperparams} summarizes the main hardware, preprocessing, and training settings on NVIDIA L4 GPUs ($22.5$~GiB VRAM). Training uses deterministic $512^2$ HR crops in $[-1,1]$ and aligned $128^2$ LR crops bicubically resized to $512^2$ in $[0,1]$, without geometric or color augmentation. We train with AdamW~\cite{loshchilov2019adamw} ($\text{lr}=10^{-4}$, \texttt{weight\_decay=0.0}) in FP16 mixed precision with gradient clipping at $1.0$ and gradient accumulation $G=4$.
+
+All three variants use two noise draws per minibatch. LoRA~3 additionally computes a detached reference. We saved checkpoints every $400$ optimizer steps and evaluated LoRA~1 at step $1{,}600$. For LoRA~2 and~3, we selected step $1{,}600$ for \texttt{s231} and step $1{,}200$ for \texttt{s777} on Val-30. At the latter checkpoint, HR-solvable BoxErr was $75.40\%$ for LoRA~2 and $73.17\%$ for LoRA~3. We also used Val-30 to compare timestep ranges (Gate~A) and to screen $\lambda_{\text{cons}}\in\{0.1,0.2,0.5\}$ after $400$ steps (Gate~B).
+
+\begin{table}[t]
+\centering
+\caption{Main LoRA training and inference settings. Section~4.4 describes the scaling and learning-rate experiments.}
+\label{tab:hyperparams}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{1.8pt}
+\renewcommand{\arraystretch}{1.14}
+\begin{tabular}{ll@{\hspace{0.4em}}ll}
+\toprule
+Setting & Value & Setting & Value \\
+\midrule
+Base ckpt & \texttt{dossr\_default} & Optimizer & AdamW~\cite{loshchilov2019adamw}, $\text{lr}=10^{-4}$ \\
+LoRA target & \begin{tabular}{@{}l@{}}ControlNet + UNet\\output blocks\end{tabular} & AdamW specs & $\beta=(0.9,0.999)$, $\text{WD}=0$ \\
+LoRA rank & $r=8$, $\alpha=16$ & Grad clip / Prec. & $\le 1.0$, FP16, batch~1, accum.~4 \\
+Crop / Aug. & $512^2$, zero aug. & Updates / Noise & $1{,}600\text{--}2{,}000$, 2 draws \\
+Preprocess & HR $[-1,1]$, LR $[0,1]$ & Training seeds & \texttt{231} (main), \texttt{777} \\
+Cons.\ $\lambda_{\text{cons}}$ & $0.2$ (LoRA~3) & Inference & 5-step, seeds \texttt{42..51} \\
+Rec.\ $\alpha_{\text{text}}$ & $1.0$ (1), $5.0$ (2, 3) & HW / Env & L4, Py3.13, PT2.11 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsection{Results and Discussion}
+
+\subsubsection{Comparative Experiments.}
+Tables~\ref{tab:heldout_realce}--\ref{tab:heldout_ssim_px} compare the five-step DoSSR variants on Real-CE and RealSRVal. We include CCSR-v2~\cite{sun2024ccsr} as an external reference with six DDPM steps ($t_{\max}=0.6667$, $t_{\min}=0.5$). PNFS~\cite{jiang2025pnfs} and TADiSR~\cite{hu2025tadisr} are discussed in Section~\ref{sec:literature} but were not evaluated.
+
+\begin{table}[!htbp]
+\centering
+\caption{Real-CE held-out results ($300$ pairs, $754$ readable and $258$ HR-solvable boxes). Method labels give the training seed and scale. Bold and underlined values mark the best and second-best scores among DoSSR variants. Differences in rates are in percentage points (pp). An asterisk marks a paired $95\%$ scene bootstrap CI excluding zero. Paired estimates may differ slightly from differences of rounded means. See Table~\ref{tab:heldout_ssim_px} for structural similarity and pixel spread.}
+\label{tab:heldout_realce}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{0.75pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Method (seed, $\gamma$) & \begin{tabular}{@{}c@{}}All\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\CER $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\Disag $\downarrow$\end{tabular} & LPIPS $\downarrow$ & $\text{PSNR}_Y$ $\uparrow$ \\
+\midrule
+HR Ceiling & 65.78\% & 0.00\% & 0.0000 & 0.00\% & --- & --- \\
+Bicubic $\times 4$ & 87.00\% & 62.02\% & 0.4308 & 0.00\% & 0.5381 & 20.2079 \\
+\midrule
+CCSR-v2 (ext.) & 86.79\% & 61.67\% & 0.3975 & 40.92\% & 0.3189 & 19.4968 \\
+\midrule
+Base DoSSR ($0.00$) & \underline{88.87\%} & \underline{67.60\%} & \textbf{0.4434} & 44.80\% & \textbf{0.3408} & 19.0786 \\
+LoRA~1 (231, $1.00$) & 90.15\% & 71.40\% & 0.5009 & 46.89\% & 0.3566 & 19.1517 \\
+LoRA~2 (231, $1.00$) & 89.99\% & 70.93\% & 0.4969 & 47.60\% & 0.3529 & 19.1364 \\
+LoRA~3 (231, $1.00$) & 89.51\% & 69.65\% & 0.4850 & \underline{43.91\%} & 0.3599 & 19.3088 \\
+LoRA~3 (777, $1.00$) & 91.26\% & 74.50\% & 0.5409 & 45.49\% & 0.3835 & \textbf{19.4648} \\
+\midrule
+LoRA~1 (231, $0.75$) & 89.10\% & 68.37\% & 0.4705 & 46.55\% & \underline{0.3420} & 19.1168 \\
+LoRA~2 (231, $0.75$) & 89.19\% & 68.60\% & 0.4681 & 47.13\% & 0.3433 & 19.0822 \\
+LoRA~3 (231, $0.75$) & \textbf{88.59\%} & \textbf{66.94\%} & \underline{0.4555} & \textbf{43.88\%} & 0.3425 & 19.2292 \\
+LoRA~2 (777, $0.75$) & 89.88\% & 70.66\% & 0.4942 & 47.98\% & 0.3511 & 19.1853 \\
+LoRA~3 (777, $0.75$) & 89.32\% & 69.03\% & 0.4830 & 46.74\% & 0.3507 & \underline{19.3974} \\
+\midrule
+$\Delta$\,L3-L2 (231, $0.75$) & $-0.60$~pp* & $-1.67$~pp* & $-0.0125$* & $-3.26$~pp* & $-0.0008$ & $+0.1470$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.92,\\-0.32]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.44,\\-0.95]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0185,\\-0.0074]\end{tabular} & \begin{tabular}{@{}c@{}}[-4.42,\\-2.03]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0024,\\+0.0008]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.1257,\\+0.1680]\end{tabular} \\
+$\Delta$\,L3-L1 (231, $0.75$) & $-0.50$~pp* & $-1.43$~pp* & $-0.0150$* & $-2.68$~pp* & $+0.0005$ & $+0.1124$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.74,\\-0.28]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.11,\\-0.80]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0206,\\-0.0104]\end{tabular} & \begin{tabular}{@{}c@{}}[-4.01,\\-1.59]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0014,\\+0.0021]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0923,\\+0.1321]\end{tabular} \\
+$\Delta$\,L3-L2 (777, $0.75$) & $-0.56$~pp* & $-1.63$~pp* & $-0.0112$* & $-1.23$~pp* & $-0.0003$ & $+0.2121$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.89,\\-0.25]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.52,\\-0.86]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0191,\\-0.0036]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.44,\\-0.02]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0021,\\+0.0016]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.1857,\\+0.2392]\end{tabular} \\
+$\Delta$\,L3-Base (231, $0.75$) & $-0.28$~pp & $-0.66$~pp & $+0.0121$* & $-0.92$~pp & $+0.0017$ & $+0.1506$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.73,\\+0.16]\end{tabular} & \begin{tabular}{@{}c@{}}[-1.95,\\+0.67]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0005,\\+0.0231]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.79,\\+0.79]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0032,\\+0.0067]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0890,\\+0.2121]\end{tabular} \\
+$\Delta$\,L3-CCSR (231,$0.75$) & $+1.80$~pp* & $+5.27$~pp* & $+0.0581$* & $+2.95$~pp & $+0.0236$* & $-0.2676$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[+0.64,\\+3.07]\end{tabular} & \begin{tabular}{@{}c@{}}[+2.15,\\+8.33]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0177,\\+0.0993]\end{tabular} & \begin{tabular}{@{}c@{}}[-4.44,\\+9.02]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0173,\\+0.0305]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.3679,\\-0.1678]\end{tabular} \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{Cross-dataset results on \texttt{RealSRVal\_crop128} ($100$ pairs, $193$ readable and $143$ HR-solvable boxes). Formatting, paired differences and intervals follow Table~\ref{tab:heldout_realce}.}
+\label{tab:heldout_realsr}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{0.75pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Method (seed, $\gamma$) & \begin{tabular}{@{}c@{}}All\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\CER $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\Disag $\downarrow$\end{tabular} & LPIPS $\downarrow$ & $\text{PSNR}_Y$ $\uparrow$ \\
+\midrule
+HR Ceiling & 25.91\% & 0.00\% & 0.0000 & 0.00\% & --- & --- \\
+Bicubic $\times 4$ & 76.17\% & 68.53\% & 0.6611 & 0.00\% & 0.4563 & 27.1128 \\
+\midrule
+CCSR-v2 (ext.) & 76.01\% & 67.62\% & 0.6379 & 34.14\% & 0.2935 & 25.8222 \\
+\midrule
+Base DoSSR ($0.00$) & \textbf{77.05\%} & \textbf{69.02\%} & \textbf{0.6373} & 33.01\% & \textbf{0.3341} & \textbf{24.2489} \\
+LoRA~1 (231, $1.00$) & 78.65\% & 71.19\% & 0.6737 & 22.98\% & 0.4452 & 22.8546 \\
+LoRA~2 (231, $1.00$) & 78.91\% & 71.54\% & 0.6793 & 24.10\% & 0.4540 & 22.7127 \\
+LoRA~3 (231, $1.00$) & 78.39\% & 70.84\% & 0.6706 & \textbf{17.22\%} & 0.4710 & 23.3218 \\
+LoRA~3 (777, $1.00$) & 80.05\% & 73.15\% & 0.7060 & \underline{18.24\%} & 0.4926 & 22.7753 \\
+\midrule
+LoRA~1 (231, $0.75$) & \underline{77.41\%} & \underline{69.51\%} & 0.6536 & 26.22\% & \underline{0.3967} & 23.4555 \\
+LoRA~2 (231, $0.75$) & 77.56\% & 69.72\% & 0.6543 & 29.11\% & 0.4081 & 23.2701 \\
+LoRA~3 (231, $0.75$) & \underline{77.41\%} & \underline{69.51\%} & \underline{0.6509} & 23.65\% & 0.4097 & \underline{23.8715} \\
+LoRA~2 (777, $0.75$) & 78.76\% & 71.33\% & 0.6739 & 29.60\% & 0.4157 & 22.9623 \\
+LoRA~3 (777, $0.75$) & 78.13\% & 70.49\% & 0.6728 & 25.10\% & 0.4206 & 23.6248 \\
+\midrule
+$\Delta$\,L3-L2 (231, $0.75$) & $-0.16$~pp & $-0.21$~pp & $-0.0034$ & $-5.45$~pp* & $+0.0016$ & $+0.6014$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.61,\\+0.10]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.81,\\+0.14]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0078,\\+0.0008]\end{tabular} & \begin{tabular}{@{}c@{}}[-8.81,\\-1.39]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0028,\\+0.0064]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.5306,\\+0.6741]\end{tabular} \\
+$\Delta$\,L3-L1 (231, $0.75$) & $0.00$~pp & $0.00$~pp & $-0.0027$ & $-2.56$~pp* & $+0.0130$* & $+0.4159$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.34,\\+0.32]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.49,\\+0.42]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0083,\\+0.0024]\end{tabular} & \begin{tabular}{@{}c@{}}[-4.89,\\-0.19]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0087,\\+0.0175]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.3408,\\+0.4854]\end{tabular} \\
+$\Delta$\,L3-L2 (777, $0.75$) & $-0.62$~pp* & $-0.84$~pp* & $-0.0011$ & $-4.51$~pp* & $+0.0049$ & $+0.6625$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-1.53,\\-0.12]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.02,\\-0.17]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0129,\\+0.0053]\end{tabular} & \begin{tabular}{@{}c@{}}[-7.19,\\-1.72]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0000,\\+0.0103]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.5925,\\+0.7389]\end{tabular} \\
+$\Delta$\,L3-Base (231, $0.75$) & $+0.36$~pp & $+0.49$~pp & $+0.0136$* & $-9.36$~pp* & $+0.0756$* & $-0.3774$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.26,\\+0.95]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.33,\\+1.32]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0022,\\+0.0261]\end{tabular} & \begin{tabular}{@{}c@{}}[-17.03,\\-2.18]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0638,\\+0.0884]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.6020,\\-0.1623]\end{tabular} \\
+$\Delta$\,L3-CCSR (231,$1.00$) & $+2.38$~pp & $+3.22$~pp* & $+0.0327$* & $-16.92$~pp* & $+0.1775$* & $-2.5004$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.05,\\+6.57]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.08,\\+8.54]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0040,\\+0.0760]\end{tabular} & \begin{tabular}{@{}c@{}}[-32.65,\\-2.61]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.1514,\\+0.2040]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.8190,\\-2.2020]\end{tabular} \\
+$\Delta$\,L3-CCSR (231,$0.75$) & $+1.40$~pp & $+1.89$~pp & $+0.0130$ & $-10.49$~pp & $+0.1162$* & $-1.9507$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[-0.51,\\+4.73]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.59,\\+6.40]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0099,\\+0.0493]\end{tabular} & \begin{tabular}{@{}c@{}}[-23.72,\\+2.20]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0987,\\+0.1334]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.1903,\\-1.7228]\end{tabular} \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\begin{table}[!htbp]
+\centering
+\caption{Structural similarity ($\text{SSIM}_Y \uparrow$) and mean cross-seed pixel spread (\texttt{pair\_px} $\downarrow$, $0$--$255$ scale) on both datasets. Formatting and intervals follow Table~\ref{tab:heldout_realce}.}
+\label{tab:heldout_ssim_px}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{1.8pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{lcccc}
+\toprule
+Method (seed, $\gamma$) & \begin{tabular}{@{}c@{}}\texttt{RealCE/val}\\$\text{SSIM}_Y$ $\uparrow$\end{tabular} & \begin{tabular}{@{}c@{}}\texttt{RealCE/val}\\Pixel spread $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}\texttt{RealSRVal}\\$\text{SSIM}_Y$ $\uparrow$\end{tabular} & \begin{tabular}{@{}c@{}}\texttt{RealSRVal}\\Pixel spread $\downarrow$\end{tabular} \\
+\midrule
+Bicubic $\times 4$ & 0.6755 & 0.000 & 0.7560 & 0.000 \\
+\midrule
+CCSR-v2 (ext.) & 0.6705 & 5.301 & 0.7326 & 5.956 \\
+\midrule
+Base DoSSR ($0.00$) & 0.6571 & 8.057 & \textbf{0.6852} & 10.271 \\
+LoRA~1 (231, $1.00$) & 0.6796 & 8.410 & 0.6257 & 11.654 \\
+LoRA~2 (231, $1.00$) & 0.6772 & 8.563 & 0.6154 & 11.763 \\
+LoRA~3 (231, $1.00$) & \textbf{0.6855} & \textbf{7.170} & 0.6410 & \textbf{8.752} \\
+LoRA~3 (777, $1.00$) & \underline{0.6829} & 7.400 & 0.6182 & \underline{8.954} \\
+\midrule
+LoRA~1 (231, $0.75$) & 0.6743 & 8.337 & 0.6456 & 11.593 \\
+LoRA~2 (231, $0.75$) & 0.6713 & 8.498 & 0.6333 & 11.948 \\
+LoRA~3 (231, $0.75$) & 0.6797 & \underline{7.392} & \underline{0.6557} & 9.873 \\
+LoRA~2 (777, $0.75$) & 0.6682 & 9.072 & 0.6171 & 12.709 \\
+LoRA~3 (777, $0.75$) & 0.6787 & 7.702 & 0.6415 & 10.213 \\
+\midrule
+$\Delta$ L3-L2 (231, $0.75$) & $+0.0083$* & $-1.106$* & $+0.0225$* & $-2.075$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[+0.0074,\\+0.0093]\end{tabular} & \begin{tabular}{@{}c@{}}[-1.185,\\-1.031]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0197,\\+0.0253]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.355,\\-1.816]\end{tabular} \\
+$\Delta$ L3-L2 (777, $0.75$) & $+0.0105$* & $-1.370$* & $+0.0244$* & $-2.496$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[+0.0093,\\+0.0117]\end{tabular} & \begin{tabular}{@{}c@{}}[-1.477,\\-1.269]\end{tabular} & \begin{tabular}{@{}c@{}}[+0.0215,\\+0.0272]\end{tabular} & \begin{tabular}{@{}c@{}}[-2.852,\\-2.151]\end{tabular} \\
+$\Delta$ L3-Base (231, $0.75$) & $+0.0226$* & $-0.665$* & $-0.0295$* & $-0.398$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[+0.0198,\\+0.0254]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.790,\\-0.539]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0401,\\-0.0202]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.787,\\-0.031]\end{tabular} \\
+$\Delta$ L3-CCSR (231,$0.75$) & $+0.0092$* & $+2.091$* & $-0.0769$* & $+3.917$* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}[+0.0056,\\+0.0129]\end{tabular} & \begin{tabular}{@{}c@{}}[+1.879,\\+2.292]\end{tabular} & \begin{tabular}{@{}c@{}}[-0.0917,\\-0.0625]\end{tabular} & \begin{tabular}{@{}c@{}}[+3.343,\\+4.517]\end{tabular} \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+On HR-solvable Real-CE boxes at $\gamma=0.75$, LoRA~3 reduced BoxErr relative to LoRA~2 by $1.67$~pp for \texttt{s231} and $1.63$~pp for \texttt{s777}. Disagreement fell by $3.26$ and $1.23$~pp, respectively. The paired CIs for these differences and for the reductions in CER excluded zero. LoRA~3 also had higher PSNR and SSIM and lower pixel spread. The LPIPS intervals included zero. For LoRA~1, only \texttt{s231} was available. Relative to that run, LoRA~3 reduced BoxErr by $1.43$~pp and disagreement by $2.68$~pp.
+
+The comparison with Base DoSSR was less consistent. At $\gamma=0.75$, LoRA~3 had a BoxErr of $66.94\%$ for \texttt{s231} and $69.03\%$ for \texttt{s777}, compared with $67.60\%$ for Base. For \texttt{s231}, the BoxErr difference was $-0.66$~pp (95\% CI $[-1.95,+0.67]$). The intervals for disagreement and LPIPS also included zero, while CER increased by $0.0121$ (95\% CI $[0.0005,0.0231]$).
+
+On RealSRVal at $\gamma=0.75$, LoRA~3 reduced disagreement relative to LoRA~2 by $5.45$~pp for \texttt{s231} and $4.51$~pp for \texttt{s777}. Only the latter BoxErr reduction ($0.84$~pp) had a CI excluding zero. Relative to Base, LoRA~3 (\texttt{s231}) reduced disagreement from $33.01\%$ to $23.65\%$ ($-9.36$~pp, 95\% CI $[-17.03,-2.18]$). BoxErr was $0.49$~pp higher (95\% CI $[-0.33,+1.32]$), and both CER and LPIPS were higher. At full strength, disagreement fell further to $17.22\%$, but BoxErr rose to $70.84\%$.
+
+\begin{table}[!htbp]
+\centering
+\caption{OCR stability on HR-solvable boxes. We report the percentage of boxes read correctly or with the same error on all ten seeds, and the percentage of empty predictions. Bold and underlined values indicate the two best distinct scores among DoSSR variants for All10 OK and Empty OCR. Asterisks follow Table~\ref{tab:heldout_realce}.}
+\label{tab:ocr_stability_modes}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{0.75pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{\texttt{RealCE/val} (Solv-258)} & \multicolumn{3}{c}{\texttt{RealSRVal} (Solv-143)} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7}
+Method (seed, $\gamma$) & \begin{tabular}{@{}c@{}}All 10\\correct $\uparrow$\end{tabular} & \begin{tabular}{@{}c@{}}Identical\\error\end{tabular} & \begin{tabular}{@{}c@{}}Empty\\OCR $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}All 10\\correct $\uparrow$\end{tabular} & \begin{tabular}{@{}c@{}}Identical\\error\end{tabular} & \begin{tabular}{@{}c@{}}Empty\\OCR $\downarrow$\end{tabular} \\
+\midrule
+CCSR-v2 (ext.) & 26.36\% & 12.02\% & 24.07\% & 28.67\% & 10.49\% & 45.03\% \\
+\midrule
+Base DoSSR ($0.00$) & \textbf{19.38\%} & 18.60\% & \textbf{28.84\%} & \textbf{27.27\%} & 16.08\% & \textbf{46.22\%} \\
+LoRA~1 (231, $0.75$) & 16.67\% & 17.83\% & 30.35\% & \textbf{27.27\%} & 27.97\% & 51.75\% \\
+LoRA~2 (231, $0.75$) & 16.28\% & 16.28\% & \underline{29.84\%} & 25.87\% & 23.78\% & \underline{50.42\%} \\
+LoRA~3 (231, $0.75$) & 17.05\% & 19.38\% & 30.85\% & \textbf{27.27\%} & 32.17\% & 52.87\% \\
+LoRA~2 (777, $0.75$) & 14.73\% & 16.28\% & 31.32\% & 24.48\% & 22.38\% & 51.19\% \\
+LoRA~3 (777, $0.75$) & \underline{17.44\%} & 17.83\% & 30.78\% & \underline{26.57\%} & 29.37\% & 53.50\% \\
+LoRA~3 (231, $1.00$) & 16.28\% & 18.99\% & 33.80\% & 25.87\% & 45.45\% & 58.39\% \\
+\midrule
+$\Delta$\,L3-L2 (231, $0.75$) & $+0.78$~pp & $+3.10$~pp & $+1.01$~pp & $+1.40$~pp & $+8.39$~pp* & $+2.45$~pp \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}\scriptsize[0.00,\\\scriptsize+1.98]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[0.00,\\\scriptsize+6.84]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-0.19,\\\scriptsize+2.08]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[0.00,\\\scriptsize+3.57]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[+1.57,\\\scriptsize+18.5]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-0.18,\\\scriptsize+4.63]\end{tabular} \\
+$\Delta$\,L3-L2 (777, $0.75$) & $+2.71$~pp* & $+1.55$~pp & $-0.54$~pp & $+2.10$~pp & $+6.99$~pp & $+2.31$~pp \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}\scriptsize[+0.76,\\\scriptsize+5.42]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-1.41,\\\scriptsize+4.94]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-1.26,\\\scriptsize+0.24]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[0.00,\\\scriptsize+6.06]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[0.00,\\\scriptsize+14.3]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-0.09,\\\scriptsize+4.13]\end{tabular} \\
+$\Delta$\,L3-Base (231, $0.75$) & $-2.33$~pp & $+0.78$~pp & $+2.02$~pp* & $0.00$~pp & $+16.08$~pp* & $+6.64$~pp* \\
+\quad [95\% CI] & \begin{tabular}{@{}c@{}}\scriptsize[-5.67,\\\scriptsize+0.65]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-1.23,\\\scriptsize+3.23]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[+1.01,\\\scriptsize+3.08]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[-2.11,\\\scriptsize+2.16]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[+5.95,\\\scriptsize+28.1]\end{tabular} & \begin{tabular}{@{}c@{}}\scriptsize[+2.07,\\\scriptsize+11.6]\end{tabular} \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Table~\ref{tab:ocr_stability_modes} distinguishes agreement on the correct transcript from repeated errors. On Real-CE at $\gamma=0.75$, LoRA~3 increased All10 OK relative to LoRA~2 by $0.78$~pp for \texttt{s231} and $2.71$~pp for \texttt{s777}. Only the second interval excluded zero. Empty OCR increased by $1.01$~pp for \texttt{s231} and decreased by $0.54$~pp for \texttt{s777}. Both intervals included zero.
+
+On RealSRVal, Base and LoRA~3 (\texttt{s231}, $\gamma=0.75$) each read $27.27\%$ of boxes correctly on all ten seeds. LoRA~3 returned the same incorrect string on $32.17\%$ of boxes, compared with $16.08\%$ for Base and $45.45\%$ for LoRA~3 at full strength. Empty OCR also increased relative to Base by $6.64$~pp at the reduced scale. Lower disagreement thus coexisted with more repeated errors.
+
+CCSR-v2~\cite{sun2024ccsr} had the lowest Real-CE HR-solvable BoxErr among the diffusion methods ($61.67\%$). Its mean pixel spread was $5.30$ on Real-CE and $5.96$ on RealSRVal, with OCR disagreement of $40.92\%$ and $34.14\%$, respectively. On RealSRVal, LoRA~3 (\texttt{s231}, $\gamma=1.00$) had $16.92$~pp less disagreement than CCSR-v2 but $3.22$~pp higher BoxErr and $0.1775$ higher LPIPS. At $\gamma=0.75$, the BoxErr and CER intervals against CCSR-v2 included zero. The models differ in both architecture and sampling procedure.
+
+\begin{table}[!htbp]
+\centering
+\caption{HR-solvable BoxErr and mean CER (lower is better) at full LoRA strength. The digit and Latin categories overlap for $30$ Real-CE and $22$ RealSRVal boxes. Bold and underlined values denote the two best distinct scores among the diffusion methods shown.}
+\label{tab:heldout_cats}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{lccc}
+\toprule
+Method (seed) & Contains digits & Latin only & Border-touching \\
+\midrule
+\multicolumn{4}{@{}l}{\textbf{(a) \texttt{RealCE/val} (Solv-258):} $n=73$, $215$, $73$ boxes} \\
+\midrule
+Bicubic $\times 4$ & 68.49\% / 0.5746 & 62.79\% / 0.4286 & 54.79\% / 0.3633 \\
+Base DoSSR & \textbf{68.36\% / 0.5758} & \textbf{69.53\% / 0.4438} & \textbf{60.82\% / 0.3520} \\
+LoRA~1 (231) & 74.11\% / 0.6242 & 72.23\% / 0.4985 & 61.92\% / 0.3898 \\
+LoRA~2 (231) & 73.97\% / 0.6208 & 71.67\% / 0.4946 & 61.64\% / 0.3908 \\
+LoRA~3 (231) & \underline{72.88\% / 0.6107} & \underline{70.47\% / 0.4835} & \underline{61.23\% / 0.3793} \\
+LoRA~3 (777) & 77.26\% / 0.6532 & 75.02\% / 0.5373 & 66.30\% / 0.4202 \\
+\midrule
+\multicolumn{4}{@{}l}{\textbf{(b) \texttt{RealSRVal\_crop128} (Solv-143):} $n=44$, $121$, $41$ boxes} \\
+\midrule
+Bicubic $\times 4$ & 79.55\% / 0.7955 & 70.25\% / 0.6738 & 46.34\% / 0.4339 \\
+Base DoSSR & \textbf{77.95\% / 0.7472} & \textbf{71.40\% / 0.6635} & \textbf{45.37\% / 0.4088} \\
+LoRA~1 (231) & \underline{81.14\%} / 0.7941 & 72.81\% / 0.6921 & \underline{49.76\% / 0.4559} \\
+LoRA~2 (231) & 81.36\% / 0.7994 & 73.14\% / 0.6965 & 50.73\% / 0.4647 \\
+LoRA~3 (231) & \underline{81.14\% / 0.7875} & \underline{72.40\% / 0.6891} & 50.00\% / 0.4681 \\
+LoRA~3 (777) & 83.86\% / 0.8195 & 74.13\% / 0.7202 & 52.68\% / 0.4833 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+At full strength, Base DoSSR had lower BoxErr and CER than the LoRA variants in all categories shown in Table~\ref{tab:heldout_cats}. For Real-CE numeric and Latin boxes, LoRA~3 (\texttt{s231}) had the lowest BoxErr among the adapters. On RealSRVal numeric boxes it tied with LoRA~1. Differences in script composition may affect transfer, but the category results do not isolate this effect. Figure~\ref{fig:heldout_crops} illustrates individual successes and errors. In the date example, the separators are present even though one digit is wrong.
+
+\begin{figure}[!htbp]
+\centering
+{\fontsize{6.5}{7.5}\selectfont\bfseries\setlength{\tabcolsep}{0pt}%
+\begin{tabular}{@{}*{6}{>{\centering\arraybackslash}p{\dimexpr0.90\linewidth/6\relax}}@{}}
+HR & Bicubic $\times 4$ & Base DoSSR & LoRA~1 & LoRA~2 & LoRA~3
+\end{tabular}}\\[1pt]
+\includegraphics[width=0.90\linewidth]{Figures/01_heldout_win_sugar.png}\\[0.5pt]
+{\scriptsize (a) \texttt{sugar} (\texttt{renew\_68}, box~4). LoRA~3 gives \texttt{sugar} (CER $0.00$), compared with \texttt{sugen} and \texttt{sugan} for LoRA~1 and~2.}\\[1.5pt]
+\includegraphics[width=0.90\linewidth]{Figures/02_heldout_win_tools.png}\\[0.5pt]
+{\scriptsize (b) \texttt{Tools} (\texttt{renew\_96}, box~3). LoRA~3 gives \texttt{Tools} (CER $0.00$), compared with \texttt{Teals} and \texttt{Teols} for LoRA~1 and~2.}\\[1.5pt]
+\includegraphics[width=0.90\linewidth]{Figures/03_heldout_win_date_2021129.png}\\[0.5pt]
+{\scriptsize (c) \texttt{2021-12-9} (\texttt{renew\_59}, box~3). LoRA~3 gives \texttt{2021-17-9} (CER $0.11$, compared with $0.33$ for LoRA~2).}\\[1.5pt]
+\includegraphics[width=0.90\linewidth]{Figures/04_heldout_fail_percent_22.png}\\[0.5pt]
+{\scriptsize (d) \texttt{22\%} (\texttt{renew\_3}, box~8). The final symbol requires visual inspection because normalization strips trailing ASCII punctuation.}\\[1.5pt]
+\includegraphics[width=0.90\linewidth]{Figures/05_heldout_fail_pafc_mall.png}\\[0.5pt]
+{\scriptsize (e) Storefront (\texttt{PAFC MALL}, \texttt{renew\_7} box~4). The reported readings include \texttt{PAPE MALL} for Base and \texttt{SU'E MRV.} for an adapted output.}
+\caption{Held-out Real-CE crops with HR and bicubic references. All diffusion outputs use evaluation seed $42$. LoRA~1--3 use training seed $231$ and $\gamma=1.00$.}
+\label{fig:heldout_crops}
+\end{figure}
+
+On the NVIDIA L4, the two $2{,}000$-step runs of LoRA~2 and mask-only LoRA~3 with \texttt{s231} both recorded $8.0396$~GiB of peak allocated memory (Table~\ref{tab:compute_cost}). Peak reserved memory increased from $8.5176$ to $8.5371$~GiB. Mean step time increased from $4.68$ to $5.41$~s and training time from $2.60$ to $3.00$~hours. These measurements compare two training configurations using sequential backward passes. They do not measure the cost of retaining both graphs. Changing $\gamma$ requires no retraining and keeps the five sampling steps.
+
+\begin{table}[!htbp]
+\centering
+\caption{Training and inference on one NVIDIA L4 ($22.5$~GiB). LoRA training uses FP16 mixed precision, one crop per minibatch, four minibatches per update and two noise draws. Cons.\ Active is the fraction of minibatches with consistency enabled. Timings reflect the listed implementations.}
+\label{tab:compute_cost}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{1.2pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{lccccc}
+\toprule
+Run / Stage & Steps & \begin{tabular}{@{}c@{}}Cons.\\Active\end{tabular} & \begin{tabular}{@{}c@{}}Peak VRAM\\(GiB)\end{tabular} & \begin{tabular}{@{}c@{}}Mean / p95\\(s/step)\end{tabular} & \begin{tabular}{@{}c@{}}Wall /\\Inf.\end{tabular} \\
+\midrule
+P2 LoRA~2 ($t{\in}[0,999]$, \texttt{s231}) & 2,000 & 0.0\% & 8.04 / 8.52 & 4.74 / 4.79 & 2.63 hr \\
+P2 LoRA~3 (wt., $[0,999]$, \texttt{s231}) & 2,000 & 49.4\% & 8.04 / 8.52 & 5.10 / 5.43 & 2.84 hr \\
+\midrule
+LoRA~1 ($t{\le}499$, \texttt{s231}) & 1,600 & 0.0\% & 8.04 / 8.52 & 4.72 / 4.76 & 2.10 hr \\
+LoRA~2 ($t{\le}499$, \texttt{s231}) & 2,000 & 0.0\% & 8.04 / 8.52 & 4.68 / 4.72 & 2.60 hr \\
+LoRA~2 ($t{\le}499$, \texttt{s777}) & 2,000 & 0.0\% & 8.04 / 8.52 & 4.71 / 4.74 & 2.62 hr \\
+LoRA~3 (wt., $t{\le}499$, \texttt{s231}) & 2,000 & 100.0\% & 8.04 / 8.54 & 5.38 / 5.43 & 2.99 hr \\
+LoRA~3 Mask ($t{\le}499$, \texttt{s231}) & 2,000 & 100.0\% & 8.04 / 8.54 & 5.41 / 5.47 & 3.00 hr \\
+LoRA~3 Mask ($t{\le}499$, \texttt{s777}) & 1,600 & 100.0\% & 8.04 / 8.54 & 5.38 / 5.41 & 2.39 hr \\
+\midrule
+5-Step Inf.\ (\texttt{Base}/\texttt{LoRA}) & --- & Mask-free & 7.32 / 8.28 & 1.92 s/img & 1.42 s$^\dagger$ \\
+6-Step Inf.\ (\texttt{CCSR-v2}) & --- & \texttt{xformers} & 3.87 / 4.25 & 0.62--0.71$^\ddagger$ & 6 DDPM \\
+\bottomrule
+\multicolumn{6}{@{}l}{\scriptsize VRAM: alloc / reserved GiB; ${}^\dagger$sampler time (SDPA off); ${}^\ddagger$s/img across RealCE/RealSRVal.}
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Ablation Study.}
+We compare three changes on Val-30 at step $1{,}600$ with training seed $231$ (Table~\ref{tab:ablation}). For LoRA~2 (Q1), restricting training timesteps to $0$--$499$ lowered HR-solvable BoxErr from $77.46\%$ to $70.48\%$ and LPIPS from $0.4091$ to $0.3995$. Adding weighted consistency (Q2) lowered BoxErr to $68.57\%$ and disagreement to $42.82\%$, but LPIPS rose to $0.4188$.
+
+With mask-only consistency (Q3), BoxErr fell to $68.25\%$ and CER to $0.4873$. LPIPS improved to $0.4072$ relative to weighted consistency, while disagreement rose to $43.35\%$. This comparison changes both the region and the denominator of the loss. The mask-only run had $\text{PSNR}_Y=17.6738$~dB, $\text{SSIM}_Y=0.6613$ and \texttt{pair\_px} $=7.0389$. Bicubic had lower BoxErr and CER than any diffusion variant here, but higher LPIPS.
+
+\begin{table}[!htbp]
+\centering
+\caption{Val-30 ablations ($154$ readable boxes, $63$ HR-solvable, ten evaluation seeds). LoRA rows use step $1{,}600$ and \texttt{s231}. P2 denotes the earlier full-range runs, where weighted consistency (wt.) was active only for $t\le499$. Bold and underlined values rank the diffusion methods.}
+\label{tab:ablation}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{1.8pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{llccccc}
+\toprule
+Configuration & $t$ / $\mathcal{L}_{\text{cons}}$ & \begin{tabular}{@{}c@{}}Solvable\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}All\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\CER $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\Disag $\downarrow$\end{tabular} & LPIPS $\downarrow$ \\
+\midrule
+Bicubic $\times 4$ & --- & 55.56\% & 80.52\% & 0.4184 & --- & 0.5888 \\
+\midrule
+Base DoSSR & --- & 69.21\% & \underline{86.36\%} & \underline{0.4887} & \textbf{36.90\%} & \textbf{0.3928} \\
+P2 LoRA~2 & $[0,999]$, None & 77.46\% & 90.06\% & 0.5759 & 50.26\% & 0.4091 \\
+P2 LoRA~3 (wt.) & $[0,999]$, wt. & 74.13\% & 88.64\% & 0.5488 & 46.98\% & 0.4252 \\
+\midrule
+LoRA~1 (unwt.) & $[0,499]$, None & 70.95\% & 87.27\% & 0.5088 & 44.44\% & 0.4010 \\
+LoRA~2 (Q1) & $[0,499]$, None & 70.48\% & 87.14\% & 0.5056 & 44.34\% & \underline{0.3995} \\
+LoRA~3 (Q2: wt.) & $[0,499]$, wt. & \underline{68.57\%} & 86.43\% & 0.4928 & \underline{42.82\%} & 0.4188 \\
+LoRA~3 (Q3: mask) & $[0,499]$, Mask & \textbf{68.25\%} & \textbf{86.30\%} & \textbf{0.4873} & 43.35\% & 0.4072 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+In the $400$-step Gate~B sweep, increasing $\lambda_{\text{cons}}$ from $0.1$ to $0.2$ to $0.5$ lowered mask-only BoxErr on HR-solvable boxes from $81.43\%$ to $79.68\%$ to $78.89\%$. LPIPS increased from $0.4144$ to $0.4208$ to $0.4502$. We selected $0.2$ as a compromise. At this setting the weighted consistency term was about $4.2\%$ of the reconstruction loss ($0.0236/0.5680$).
+
+Checkpoint choice also mattered (Fig.~\ref{fig:val_curves}). For mask-only LoRA~3 with \texttt{s231}, BoxErr rose from $68.25\%$ at step $1{,}600$ to $76.67\%$ at step $2{,}000$, even as disagreement fell from $43.35\%$ to $34.85\%$. For \texttt{s777}, BoxErr rose from $73.17\%$ at step $1{,}200$ to $79.68\%$ at step $1{,}600$.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.72\linewidth]{Figures/phase3_curve1_ocr_boxerr_cer.pdf}\\[2pt]
+\includegraphics[width=0.72\linewidth]{Figures/phase3_curve2_disag_lpips.pdf}
+\caption{Val-30 results across checkpoints ($t\le499$, ten evaluation seeds). For mask-only LoRA~3 trained with seed $231$, the minimum HR-solvable BoxErr and minimum disagreement occur at different checkpoints.}
+\label{fig:val_curves}
+\end{figure}
+
+\subsubsection{Post-Training Residual Scaling and Cosine-LR Diagnostics.}
+On Bal-60 we varied the inference scale of a single LoRA~3 checkpoint (\texttt{s231}, step $1{,}600$) without retraining (Table~\ref{tab:p4_diagnostics}). Of the five scales, $\gamma=0.75$ gave the lowest HR-solvable BoxErr ($68.28\%$, compared with $70.69\%$ for Base). It also gave lower LPIPS and pixel spread than Base, but higher disagreement ($34.05\%$ vs.\ $32.80\%$). CER and LPIPS were lowest at $\gamma=0.50$. We chose $0.75$ based on BoxErr.
+
+We separately trained adapters with a lower peak learning rate ($5\times10^{-5}$), $100$ warmup steps, cosine decay to $10^{-6}$ and weight decay of $0.01$. At step $1{,}200$, LoRA~3 had lower BoxErr than LoRA~2 for \texttt{s231} ($76.67\%$ vs.\ $79.66\%$). The two LoRA~3 runs differed by $0.11$~pp at steps $1{,}200$ and $2{,}000$, and by $1.04$~pp at step $1{,}600$ ($78.51\%$ vs.\ $77.47\%$). These runs cannot isolate the effect of cosine decay or establish robustness across training seeds. The $4.85$~pp difference between the full-strength LoRA~3 runs in Table~\ref{tab:heldout_realce} concerns a different dataset split and different selected checkpoints. We retained the constant-rate configuration for the main comparisons.
+
+\begin{table}[!htbp]
+\centering
+\caption{Bal-60 diagnostics ($60$ scenes, $220$ readable and $87$ HR-solvable boxes, ten evaluation seeds). Panel (a) varies inference scale. Panel (b) shows selected checkpoints from separate training runs. Bold and underlined values rank the rows shown within each panel.}
+\label{tab:p4_diagnostics}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{1.8pt}
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Variant / Scale & \begin{tabular}{@{}c@{}}All\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\BoxErr $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\CER $\downarrow$\end{tabular} & \begin{tabular}{@{}c@{}}Solvable\\Disag $\downarrow$\end{tabular} & LPIPS $\downarrow$ & \begin{tabular}{@{}c@{}}Pixel\\Spread $\downarrow$\end{tabular} \\
+\midrule
+\multicolumn{7}{@{}l}{\textbf{(a) Inference residual scaling (\texttt{LoRA 3 s231 st1600})}} \\
+\midrule
+$\gamma = 0.00$ (\texttt{Base DoSSR}) & 88.00\% & 70.69\% & 0.5418 & \textbf{32.80\%} & 0.4226 & 7.503 \\
+$\gamma = 0.25$ & 87.73\% & 70.00\% & \underline{0.5347} & 34.66\% & 0.4201 & 7.366 \\
+$\gamma = 0.50$ & \underline{87.45\%} & \underline{69.08\%} & \textbf{0.5317} & 34.18\% & \textbf{0.4193} & 7.318 \\
+$\gamma = 0.75$ (selected) & \textbf{87.18\%} & \textbf{68.28\%} & 0.5337 & \underline{34.05\%} & \underline{0.4199} & \underline{7.215} \\
+$\gamma = 1.00$ (full strength) & 87.50\% & 69.20\% & 0.5495 & 34.15\% & 0.4309 & \textbf{6.984} \\
+\midrule
+\multicolumn{7}{@{}l}{\textbf{(b) Cosine-LR + warmup + WD ($5\times 10^{-5}\to 10^{-6}$, $2{,}000$ steps)}} \\
+\midrule
+\texttt{LoRA 2 cos} (\texttt{s231 st1200}) & 91.55\% & 79.66\% & 0.6257 & 42.58\% & \textbf{0.4346} & 9.233 \\
+\texttt{LoRA 3 cos} (\texttt{s231 st1200}) & \textbf{90.41\%} & \textbf{76.67\%} & \textbf{0.6118} & 40.77\% & \underline{0.4383} & 7.361 \\
+\texttt{LoRA 3 cos} (\texttt{s777 st1200}) & \textbf{90.41\%} & \underline{76.78\%} & \underline{0.6151} & \textbf{36.91\%} & 0.4477 & \textbf{7.099} \\
+\texttt{LoRA 3 cos} (\texttt{s231 st2000}) & \underline{90.59\%} & 77.13\% & 0.6190 & \underline{38.62\%} & 0.4483 & \underline{7.136} \\
+\texttt{LoRA 3 cos} (\texttt{s777 st2000}) & \underline{90.59\%} & 77.24\% & 0.6194 & 38.72\% & 0.4502 & 7.220 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\section{Conclusion}
+Adding a text-region consistency loss to text-weighted LoRA reduced OCR box error and cross-seed disagreement on Real-CE for both training seeds at $\gamma=0.75$. Compared with Base DoSSR, however, one run had lower box error and the other had higher box error. Our experiments support a benefit over the text-weighted adapter under these conditions, with limited evidence for an accuracy gain over the base model.
+
+The RealSRVal comparison illustrates the limit of using agreement as a measure of restoration quality. For training seed $231$, LoRA~3 at $\gamma=0.75$ reduced disagreement relative to Base by $9.36$ percentage points. The proportion of boxes read correctly on every seed was unchanged, while repeated errors, empty predictions, CER and LPIPS increased. CCSR-v2 also showed that low pixel spread can coexist with substantial disagreement in recognized text.
+
+Our results depend on the OCR engine, the available scripts and the small number of training seeds. In particular, the HR-solvable subset excludes boxes that the recognizer misses even in the reference image. Future work could test more training seeds, compare learning-rate schedules with other hyperparameters held fixed, and use human transcription to assess whether the observed OCR errors reflect differences in readability.
+
+\bibliographystyle{splncs04}
+\bibliography{references}
+
+\end{document}
