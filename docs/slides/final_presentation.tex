@@ -52,11 +52,11 @@
 \resizebox{0.88\textwidth}{!}{
 \begin{tikzpicture}[
     node distance=0.55cm and 0.65cm,
-    box/.style={draw, rounded corners=3pt, minimum height=0.72cm, align=center, font=\footnotesize, inner sep=4pt, fill=white},
-    inbox/.style={box, fill=gray!8, draw=gray!55!black},
-    badbox/.style={box, fill=red!6, draw=red!55!black},
-    goodbox/.style={box, fill=green!6, draw=green!45!black},
-    arr/.style={-{Stealth[length=2.1mm]}, thick}
+    box/.style={draw=black, line width=0.6pt, minimum height=0.72cm, align=center, font=\footnotesize, inner sep=4pt, fill=white},
+    inbox/.style={box, fill=black!5},
+    badbox/.style={box, fill={rgb,255:red,248;green,206;blue,204}},
+    goodbox/.style={box, fill={rgb,255:red,218;green,232;blue,252}},
+    arr/.style={->, >=latex, line width=0.6pt}
 ]
 \node[inbox] (lr) {Degraded LR Input\\($128\times 128$, blurry text)};
 \node[badbox, right=0.95cm of lr, yshift=0.62cm] (seedA) {Seed $k_1$: DoSSR~\cite{cui2024dossr}\\``{\ttfamily eduream}'' / stroke drift};
@@ -65,8 +65,8 @@
 \coordinate (merge) at ([xshift=0.45cm]seedA.east |- lr.east);
 \draw[arr] (lr.east) -- ++(0.35,0) |- (seedA.west);
 \draw[arr] (lr.east) -- ++(0.35,0) |- (seedB.west);
-\draw[thick] (seedA.east) -| (merge);
-\draw[thick] (seedB.east) -| (merge);
+\draw[line width=0.6pt] (seedA.east) -| (merge);
+\draw[line width=0.6pt] (seedB.east) -| (merge);
 \draw[arr] (merge) -- node[above, font=\scriptsize, yshift=2pt] {Target} (ours.west);
 \node[font=\tiny\itshape, text=gray!70!black, anchor=north east] at ([yshift=-2pt]ours.south east) {(illustrative schematic)};
 \end{tikzpicture}
@@ -145,12 +145,13 @@ TADiSR~\cite{hu2025tadisr} & LoRA + joint SR/text-seg decoder & Modified decoder
 \resizebox{0.93\textwidth}{!}{
 \begin{tikzpicture}[
     node distance=0.55cm and 0.60cm,
-    box/.style={draw, rounded corners=3pt, minimum height=0.68cm, align=center, font=\footnotesize, inner sep=4pt, fill=white},
-    basebox/.style={box, fill=gray!8, draw=gray!55!black},
-    modbox/.style={box, fill=blue!6, draw=blue!50!black},
-    lossbox/.style={box, fill=orange!9, draw=orange!65!black},
-    infbox/.style={box, fill=green!6, draw=green!45!black},
-    arr/.style={-{Stealth[length=2.1mm]}, thick}
+    box/.style={draw=black, line width=0.6pt, minimum height=0.68cm, align=center, font=\footnotesize, inner sep=4pt, fill=white},
+    basebox/.style={box, fill=black!5},
+    modbox/.style={box, fill={rgb,255:red,218;green,232;blue,252}},
+    lossbox/.style={box, fill={rgb,255:red,255;green,242;blue,204}},
+    maskbox/.style={box, fill=black!5, densely dashed},
+    infbox/.style={box, fill=white},
+    arr/.style={->, >=latex, line width=0.6pt}
 ]
 \node[basebox] (in_lr) {LR ($128^2$) + HR ($512^2$)};
 \node[modbox, right=0.60cm of in_lr] (tgate) {Active $t \le 499$\\Draws $\epsilon_a, \epsilon_b$};
@@ -159,7 +160,7 @@ TADiSR~\cite{hu2025tadisr} & LoRA + joint SR/text-seg decoder & Modified decoder
 \node[modbox, right=0.65cm of rec] (upd) {AdamW\\$+0.00$ GiB};
 
 \node[lossbox, below=0.68cm of unet] (cons) {$\mathcal{L}_{\text{cons}}^{\text{mask}}(M_{\text{lat}})$\\Text-only, $\lambda_{\text{cons}}$};
-\node[modbox, at=(cons -| rec)] (mask) {HR Boxes $\to M_{\text{lat}}$ ($64^2$)\\(Training Only)};
+\node[maskbox, at=(cons -| rec)] (mask) {HR Boxes $\to M_{\text{lat}}$ ($64^2$)\\(Training Only)};
 
 \draw[arr] (in_lr) -- (tgate);
 \draw[arr] (tgate) -- (unet);
@@ -367,8 +368,7 @@ LoRA~3 (Q3: $+$ mask-only) & $[0,499]$ & Mask-only ($\lambda=0.2$) & \textbf{68.
 % --- SLIDE 11: VALIDATION CURVES ---
 \begin{frame}{Phase-3 Validation Trajectories ($t \le 499$, 0--2,000 Steps)}
 \centering
-\includegraphics[width=0.41\textwidth]{../paper/Figures/phase3_curve1_ocr_boxerr_cer.pdf}\\[2pt]
-\includegraphics[width=0.41\textwidth]{../paper/Figures/phase3_curve2_disag_lpips.pdf}\\[2pt]
+\includegraphics[width=0.61\textwidth]{../paper/Figures/phase3_val_curves.pdf}\\[2pt]
 {\scriptsize Internal val ($30$ patches, $10$ seeds): Mask-Only \texttt{s231} peaks at \texttt{st1600} ($68.25\%$ BoxErr, $0.4873$ CER, $0.4072$ LPIPS); dashed \texttt{s777} shows earlier overshoot at \texttt{st1600}.}
 \end{frame}
 

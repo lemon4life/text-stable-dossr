@@ -158,12 +158,13 @@ For LoRA~3, we sample a timestep $t \le 499$ and compare clean latent prediction
 \resizebox{\linewidth}{!}{%
 \begin{tikzpicture}[
     node distance=0.45cm and 0.40cm,
-    box/.style={draw, rounded corners=3pt, minimum height=0.64cm, align=center, font=\footnotesize, inner sep=3pt, fill=white},
-    basebox/.style={box, fill=gray!8, draw=gray!55!black},
-    modbox/.style={box, fill=blue!6, draw=blue!50!black},
-    lossbox/.style={box, fill=orange!8, draw=orange!60!black},
-    infbox/.style={box, fill=green!6, draw=green!45!black},
-    arr/.style={-{Stealth[length=1.7mm]}, thick}
+    box/.style={draw=black, line width=0.6pt, minimum height=0.64cm, align=center, font=\footnotesize, inner sep=3.5pt, fill=white},
+    basebox/.style={box, fill=black!5},
+    modbox/.style={box, fill={rgb,255:red,218;green,232;blue,252}},
+    lossbox/.style={box, fill={rgb,255:red,255;green,242;blue,204}},
+    maskbox/.style={box, fill=black!5, densely dashed},
+    infbox/.style={box, fill=white},
+    arr/.style={->, >=latex, line width=0.6pt}
 ]
 % Training pipeline
 \node[basebox] (in_lr) {LR ($128^2$)\\+ HR ($512^2$)};
@@ -173,7 +174,7 @@ For LoRA~3, we sample a timestep $t \le 499$ and compare clean latent prediction
 \node[modbox, right=0.40cm of rec] (upd) {AdamW\\LoRA update};
 
 \node[lossbox, below=0.55cm of unet] (cons) {$\mathcal{L}_{\text{cons}}^{\text{mask}}(M_{\text{lat}})$\\Masked cells};
-\node[modbox, right=0.55cm of cons] (mask) {HR Boxes $\to M_{\text{lat}}$\\($64^2$, Train Only)};
+\node[maskbox, right=0.55cm of cons] (mask) {HR Boxes $\to M_{\text{lat}}$\\($64^2$, Train Only)};
 
 \draw[arr] (in_lr) -- (tgate);
 \draw[arr] (tgate) -- (unet);
@@ -695,8 +696,7 @@ Checkpoint choice also mattered (Fig.~\ref{fig:val_curves}). For mask-only LoRA~
 
 \begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.72\linewidth]{Figures/phase3_curve1_ocr_boxerr_cer.pdf}\\[2pt]
-\includegraphics[width=0.72\linewidth]{Figures/phase3_curve2_disag_lpips.pdf}
+\includegraphics[width=0.92\linewidth]{Figures/phase3_val_curves.pdf}
 \caption{Val-30 results across checkpoints ($t\le499$, ten evaluation seeds). For mask-only LoRA~3 trained with seed $231$, the minimum HR-solvable BoxErr and minimum disagreement occur at different checkpoints.}
 \label{fig:val_curves}
 \end{figure}

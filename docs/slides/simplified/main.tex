@@ -124,18 +124,19 @@ We isolate the training loss while keeping the DoSSR test-time path unchanged.
 \resizebox{0.94\textwidth}{!}{%
 \begin{tikzpicture}[
   node distance=0.55cm and 0.65cm,
-  box/.style={draw,rounded corners,minimum height=0.78cm,align=center,font=\small,inner sep=5pt},
-  train/.style={box,fill=blue!6,draw=blue!45!black},
-  loss/.style={box,fill=orange!10,draw=orange!65!black},
-  infer/.style={box,fill=green!7,draw=green!45!black},
-  arr/.style={-{Stealth[length=2mm]},thick}]
+  box/.style={draw=black,line width=0.6pt,minimum height=0.78cm,align=center,font=\small,inner sep=5pt,fill=white},
+  train/.style={box,fill={rgb,255:red,218;green,232;blue,252}},
+  loss/.style={box,fill={rgb,255:red,255;green,242;blue,204}},
+  mask/.style={box,fill=black!5,densely dashed},
+  infer/.style={box,fill=white},
+  arr/.style={->,>=latex,line width=0.6pt}]
 \node[train] (pair) {LR + HR image\\$128^2 \to 512^2$};
 \node[train,right=of pair] (noise) {Two noise draws\\$t\sim U\{0,\ldots,499\}$};
 \node[train,right=of noise] (net) {Frozen DoSSR\\+ rank-8 LoRA};
 \node[loss,right=of net] (loss) {HR reconstruction\\+ text-mask consistency};
 \draw[arr] (pair)--(noise); \draw[arr] (noise)--(net); \draw[arr] (net)--(loss);
 \node[font=\small\bfseries,anchor=south west,inner sep=0pt] at ([yshift=0.18cm]pair.north west) {(a) Training};
-\node[train,below=0.5cm of loss] (mask) {HR text boxes\\training only};
+\node[mask,below=0.5cm of loss] (mask) {HR text boxes\\training only};
 \draw[arr] (mask)--(loss);
 \node[infer,below=1.55cm of pair] (test) {LR image only};
 \node[font=\small\bfseries,anchor=south west,inner sep=0pt] at ([yshift=0.18cm]test.north west) {(b) Inference (mask-free)};
