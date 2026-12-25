@@ -1,0 +1,425 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usetheme{Madrid}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+
+% Team palette and a quiet footer keep the slides readable on Zoom.
+\definecolor{PrimaryBlue}{RGB}{24,58,104}
+\definecolor{AccentOrange}{RGB}{196,88,24}
+\definecolor{LightTint}{RGB}{238,243,250}
+\setbeamercolor{structure}{fg=PrimaryBlue}
+\setbeamercolor{palette primary}{bg=PrimaryBlue,fg=white}
+\setbeamercolor{palette secondary}{bg=PrimaryBlue!82!black,fg=white}
+\setbeamercolor{palette tertiary}{bg=AccentOrange!88!black,fg=white}
+\setbeamercolor{titlelike}{bg=PrimaryBlue,fg=white}
+\setbeamercolor{block title}{bg=PrimaryBlue,fg=white}
+\setbeamercolor{block body}{bg=LightTint,fg=black}
+\setbeamercolor{block title alerted}{bg=AccentOrange,fg=white}
+\setbeamercolor{block body alerted}{bg=orange!8,fg=black}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{blocks}[rounded][shadow=false]
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{bibliography item}{\insertbiblabel}
+\setlength{\parskip}{0.25em}
+
+\title[Text-Consistent Diffusion SR]{Text-Region Cross-Noise Consistency for Seed-Robust Real-World Super-Resolution}
+\subtitle{SC203 Scientific Methods --- Final Presentation}
+\author[Team 1: LEMMEPASS]{\texorpdfstring{Hoang Nguyen Anh (25125002) \and Huynh Tran Gia Han (25125042)\\
+Ho Quang Minh (25125060) \and Nguyen Phan Minh Nhat (25125033)}{Hoang Nguyen Anh (25125002); Huynh Tran Gia Han (25125042); Ho Quang Minh (25125060); Nguyen Phan Minh Nhat (25125033)}}
+\institute[Class 25A02]{\texorpdfstring{Team 1 (LEMMEPASS) \quad Class 25A02\\Mentor: Trong-Thuan Nguyen\\Online via Zoom}{Team 1 (LEMMEPASS), Class 25A02; Mentor: Trong-Thuan Nguyen; Online via Zoom}}
+\date{Thursday, December 31, 2026}
+
+\begin{document}
+
+% Talk pacing: 0:30 (running total 0:30)
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% Talk pacing: 1:00 (running total 1:30)
+\begin{frame}{The same blurry sign can produce different words}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.25\textwidth}
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig1_lr_eduroam.png}\\[-1pt]
+{\scriptsize 4$\times$ bicubic (128$^2\to512^2$)}
+\end{column}
+\begin{column}{0.25\textwidth}
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig1_seed46_eduroam.png}\\[-1pt]
+{\scriptsize DoSSR, seed 46}
+\end{column}
+\begin{column}{0.25\textwidth}
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig1_seed48_eduroam.png}\\[-1pt]
+{\scriptsize DoSSR, seed 48}
+\end{column}
+\begin{column}{0.25\textwidth}
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig1_hr_eduroam.png}\\[-1pt]
+{\scriptsize Target: ``eduroam'' (HR)}
+\end{column}
+\end{columns}
+\vspace{0.35em}
+\begin{block}{The problem}
+Diffusion super-resolution can make text look sharp, but random noise can change the letters. Our question: can a small training-time change make restored text more reliable across seeds while preserving image quality?
+\end{block}
+\end{frame}
+
+% Talk pacing: 1:15 (running total 2:45)
+\begin{frame}{Research question and scope}
+\begin{block}{Research question}
+Does text-region cross-noise consistency during LoRA fine-tuning reduce OCR error and disagreement across random seeds, without harming image quality?
+\end{block}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.48\textwidth}
+\textbf{What we change}
+\begin{itemize}\small
+  \item Fine-tune DoSSR~\cite{cui2024dossr} with rank-8 LoRA~\cite{hu2022lora}.
+  \item Compare text-only consistency with no consistency and legacy weighted consistency.
+  \item Train with HR text boxes and paired noise draws at a shared timestep.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{What stays fixed}
+\begin{itemize}\small
+  \item Original five-step sampler and empty prompt.
+  \item Test input is the LR image alone: no boxes or text masks.
+  \item Checkpoints and inference scale are selected on internal validation only.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Talk pacing: 1:00 (running total 3:45)
+\begin{frame}{Where this fits among related methods}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.16\textwidth}>{\raggedright\arraybackslash}p{0.32\textwidth}>{\raggedright\arraybackslash}p{0.38\textwidth}}
+\toprule
+Method & Main idea & Difference from this study \\
+\midrule
+CCSR~\cite{sun2024ccsr} & Nonuniform schedule and GAN-tuned VAE decoder & Changes inference/model components; not text-box consistency \\
+PNFS~\cite{jiang2025pnfs} & Predictive noise fusion at inference & Adds an inference-time noise-fusion step \\
+TADiSR~\cite{hu2025tadisr} & Text segmentation decoder with SR & Changes the decoder and prediction outputs \\
+\textbf{This work} & LoRA with text-region cross-noise loss & Training-only masks; unchanged five-step test path \\
+\bottomrule
+\end{tabular}
+\vspace{0.6em}
+\begin{alertblock}{Narrow contribution}
+We isolate the training loss while keeping the DoSSR test-time path unchanged.
+\end{alertblock}
+\end{frame}
+
+% Talk pacing: 1:45 (running total 5:30)
+\begin{frame}{One training change, the same mask-free inference}
+\centering
+\resizebox{0.94\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.65cm,
+  box/.style={draw,rounded corners,minimum height=0.78cm,align=center,font=\small,inner sep=5pt},
+  train/.style={box,fill=blue!6,draw=blue!45!black},
+  loss/.style={box,fill=orange!10,draw=orange!65!black},
+  infer/.style={box,fill=green!7,draw=green!45!black},
+  arr/.style={-{Stealth[length=2mm]},thick}]
+\node[train] (pair) {LR + HR image\\$128^2 \to 512^2$};
+\node[train,right=of pair] (noise) {Two noise draws\\$t\sim U\{0,\ldots,499\}$};
+\node[train,right=of noise] (net) {Frozen DoSSR\\+ rank-8 LoRA};
+\node[loss,right=of net] (loss) {HR reconstruction\\+ text-mask consistency};
+\draw[arr] (pair)--(noise); \draw[arr] (noise)--(net); \draw[arr] (net)--(loss);
+\node[font=\small\bfseries,anchor=south west,inner sep=0pt] at ([yshift=0.18cm]pair.north west) {(a) Training};
+\node[train,below=0.5cm of loss] (mask) {HR text boxes\\training only};
+\draw[arr] (mask)--(loss);
+\node[infer,below=1.55cm of pair] (test) {LR image only};
+\node[font=\small\bfseries,anchor=south west,inner sep=0pt] at ([yshift=0.18cm]test.north west) {(b) Inference (mask-free)};
+\node[infer,right=of test] (sample) {Original five-step\\DoSSR sampler + LoRA};
+\node[infer,right=of sample] (out) {512$^2$ SR image\\no mask required};
+\draw[arr] (test)--(sample); \draw[arr] (sample)--(out);
+\end{tikzpicture}%
+}
+\vspace{0.6em}
+\begin{block}{Deployment contract}
+The mask changes the training loss only. At test time, input, prompt, sampler and number of steps are unchanged.
+\end{block}
+\end{frame}
+
+% Talk pacing: 1:30 (running total 7:00)
+\begin{frame}{Why train on $t\leq499$?}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.56\textwidth}
+DoSSR uses a truncated schedule with $T=1000$ and boundary $t_1=500$:
+\[
+x_{\rm rect}(t)=\eta_t\hat{x}_{\rm LR}+(1-\eta_t)x_0.
+\]
+\begin{itemize}\small
+  \item For $t\geq500$, $1-\eta_t=0$: the rectified input contains no HR signal.
+  \item The five-step inference schedule visits $t=499,399,299,200,100$.
+  \item Sampling training steps from $0$ to $499$ avoids spending updates in the inactive half.
+  \item Matched validation: $t\leq499$ cuts BoxErr by $6.98$ pp ($77.46\%\to70.48\%$; LoRA 2, seed 231, step 1600).
+\end{itemize}
+\end{column}
+\begin{column}{0.40\textwidth}
+\centering
+\begin{tabular}{rcc}
+\toprule
+$t$ & $1-\eta_t$ & $\sqrt{\bar\alpha_t}$ \\
+\midrule
+0 & 1.0000 & 0.9996 \\
+200 & 0.6530 & 0.8682 \\
+399 & 0.0964 & 0.6528 \\
+499 & $2.47\times10^{-6}$ & 0.5269 \\
+500 & 0 & 0.5257 \\
+999 & 0 & 0.0683 \\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Talk pacing: 1:30 (running total 8:30)
+\begin{frame}{Text-only consistency, computed in two passes}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.56\textwidth}
+Let $M$ be the downsampled HR text mask and $N$ the latent element count. Reconstruction remains full-image, with extra weight on text:
+\[
+\mathcal L_{\rm rec}=\frac{1}{2N}\sum_{j\in\{a,b\}}
+\|[1+4M]\odot(\hat x_0^{(j)}-x_0)\|_1.
+\]
+With $\lambda_{\rm cons}=0.2$, consistency compares predictions from two noise draws only inside text:
+\[
+\mathcal L_{\rm cons}^{\rm mask}=
+\frac{\sum M|\hat x_0^{(a)}-\hat x_0^{(b)}|}
+{C\sum M}\quad \Bigl(\sum M > 0\Bigr).
+\]
+\small If the mask is empty ($\sum M=0$), the consistency term is zero.
+\end{column}
+\begin{column}{0.40\textwidth}
+\textbf{Memory-saving gradient}
+\begin{enumerate}\small
+  \item Compute the second prediction without storing its graph.
+  \item Backpropagate the first prediction's half of reconstruction and consistency loss.
+  \item Recompute and backpropagate the second prediction's half.
+\end{enumerate}
+\begin{block}{Numerical check}
+FP32 gradient difference: $1.93\times10^{-7}$. Peak allocated VRAM matches the non-consistency LoRA 1/2 runs: $8.04$ GiB ($+0.00$ GiB).
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Talk pacing: 1:00 (running total 9:30)
+\begin{frame}{Leak-free data and evaluation}
+\centering
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.24\textwidth}>{\centering\arraybackslash}p{0.10\textwidth}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}}
+\toprule
+Split & Count & Boxes (all / solvable) & Role \\
+\midrule
+Real-CE internal train & 516 pairs & training annotations & LoRA training \\
+Real-CE internal validation & 30 patches & 154 / 63 & checkpoint selection \\
+Real-CE held-out validation & 300 pairs & 754 / 258 & locked final evaluation \\
+RealSRVal crop128 & 100 pairs & 193 / 143 & cross-dataset evaluation \\
+\bottomrule
+\end{tabular}
+\vspace{0.6em}
+\begin{itemize}\small
+  \item Real-CE~\cite{ma2023realce} is split by scene. The held-out Real-CE and RealSRVal~\cite{cai2019realsr} sets are reserved for final evaluation.
+  \item Inference uses ten fixed seeds (42--51), evaluated with RapidOCR. Primary metric: Box Error Rate; secondary metrics: CER and seed disagreement.
+  \item Bal-60 is a separate internal validation cohort of 60 scenes used to select inference scale.
+  \item Image metrics are LPIPS, luminance PSNR and SSIM. CIs use 2,000 paired, scene-clustered bootstrap resamples.
+\end{itemize}
+\end{frame}
+
+% Talk pacing: 1:15 (running total 10:45)
+\begin{frame}{Controlled training and checkpoint selection}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.49\textwidth}
+\textbf{Training}
+\begin{itemize}\small
+  \item Frozen DoSSR; rank 8, $\alpha=16$ LoRA (1,659,904 trainable parameters).
+  \item AdamW, constant learning rate $10^{-4}$, FP16, batch size 1, accumulation 4.
+  \item Two noise draws per example; $t\in\{0,\ldots,499\}$.
+  \item Primary training seed 231; independent second seed 777.
+\end{itemize}
+\end{column}
+\begin{column}{0.49\textwidth}
+\textbf{Selection and comparison}
+\begin{itemize}\small
+  \item Select checkpoints on internal validation only: step 1600 for seed 231, step 1200 for seed 777.
+  \item Select inference LoRA scale 0.75 on the separate Bal-60 internal cohort.
+  \item Evaluate all controlled LoRA baselines at the matched scale on held-out data.
+  \item Baselines: unmodified DoSSR and external CCSR-v2 (bicubic reference in paper).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Talk pacing: 1:30 (running total 12:15)
+\begin{frame}{Ablation: mask-only consistency slightly improves text accuracy}
+\small Seed 231, step 1600, inference scale 1.00; 30 internal validation patches, 10 noise seeds. Lower is better.
+\vspace{0.4em}
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Configuration & Consistency loss & Solvable BoxErr $\downarrow$ & CER $\downarrow$ & LPIPS $\downarrow$ \\
+\midrule
+Base DoSSR (scale 0.00) & none & 69.21\% & 0.4887 & \textbf{0.3928} \\
+LoRA 1: active $t$, unweighted reconstruction & none & 70.95\% & 0.5088 & 0.4010 \\
+LoRA 2: text-weighted reconstruction & none & 70.48\% & 0.5056 & 0.3995 \\
+LoRA 3: legacy $1/5$ weighted consistency & whole image (5x text) & 68.57\% & 0.4928 & 0.4188 \\
+\textbf{LoRA 3: proposed mask-only consistency} & \textbf{text pixels} & \textbf{68.25\%} & \textbf{0.4873} & 0.4072 \\
+\bottomrule
+\end{tabular}
+}
+\vspace{0.55em}
+\begin{alertblock}{Interpretation}
+Mask-only consistency gives a modest OCR gain over the weighted-consistency variant while recovering $0.0116$ LPIPS ($0.4188 \to 0.4072$). The held-out evaluation below tests whether that gain generalizes.
+\end{alertblock}
+\end{frame}
+
+% Talk pacing: 1:15 (running total 13:30)
+\begin{frame}{Checkpoint selection used internal validation only}
+\centering
+\includegraphics[width=0.47\textwidth]{figures/phase3_curve1_ocr_boxerr_cer.pdf}\hfill
+\includegraphics[width=0.47\textwidth]{figures/phase3_curve2_disag_lpips.pdf}
+\vspace{0.4em}
+\begin{block}{Selected checkpoints}
+Seed 231: step 1600 (68.25\% solvable BoxErr, CER 0.4873, LPIPS 0.4072). Seed 777: step 1200, chosen on the same 30-patch internal validation protocol. No held-out results were used to choose checkpoints.
+\end{block}
+\end{frame}
+
+% Talk pacing: 2:15 (running total 15:45)
+\begin{frame}{Held-out Real-CE: consistent gains over controlled LoRA baselines}
+\small 300 pairs; 754 annotated boxes, of which 258 are HR-solvable; 10 inference seeds.
+\vspace{0.3em}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Method & Solv. BoxErr $\downarrow$ & CER $\downarrow$ & Disagreement $\downarrow$ & LPIPS $\downarrow$ \\
+\midrule
+Base DoSSR & 67.60\% & 0.4434 & 44.80\% & 0.3408 \\
+CCSR-v2 (6 steps) & 61.67\% & 0.3975 & 40.92\% & 0.3189 \\
+LoRA 1, seed 231, scale 0.75 & 68.37\% & 0.4705 & 46.55\% & 0.3420 \\
+LoRA 2, seed 231, scale 0.75 & 68.60\% & 0.4681 & 47.13\% & 0.3433 \\
+\textbf{LoRA 3, seed 231, scale 0.75} & 66.94\% & 0.4555 & 43.88\% & 0.3425 \\
+LoRA 2, seed 777, scale 0.75 & 70.66\% & 0.4942 & 47.98\% & 0.3511 \\
+\textbf{LoRA 3, seed 777, scale 0.75} & 69.03\% & 0.4830 & 46.74\% & 0.3507 \\
+\bottomrule
+\end{tabular}
+\vspace{0.45em}
+\begin{itemize}\small
+  \item Against matched LoRA 1/2, LoRA 3 lowers BoxErr by 1.43/1.67 pp and disagreement by 2.68/3.26 pp (seed 231); against LoRA 2 at seed 777, the reductions are 1.63/1.23 pp. These paired 95\% scene-clustered CIs exclude zero.
+  \item Against Base DoSSR, the BoxErr difference is not statistically significant (CI includes zero). CCSR-v2 has the best text error and LPIPS here.
+\end{itemize}
+\end{frame}
+
+% Talk pacing: 2:00 (running total 17:45)
+\begin{frame}{RealSRVal: lower disagreement, with accuracy and quality trade-offs}
+\small RealSRVal crop128; 100 pairs, 193 boxes (143 HR-solvable); 10 inference seeds.
+\vspace{0.35em}
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Method & Solv. BoxErr $\downarrow$ & CER $\downarrow$ & Disagreement $\downarrow$ & LPIPS $\downarrow$ \\
+\midrule
+Base DoSSR & 69.02\% & 0.6373 & 33.01\% & 0.3341 \\
+CCSR-v2 (6 steps) & 67.62\% & 0.6379 & 34.14\% & 0.2935 \\
+LoRA 1, seed 231, scale 0.75 & 69.51\% & 0.6536 & 26.22\% & 0.3967 \\
+LoRA 2, seed 231, scale 0.75 & 69.72\% & 0.6543 & 29.11\% & 0.4081 \\
+\textbf{LoRA 3, seed 231, scale 0.75} & 69.51\% & 0.6509 & 23.65\% & 0.4097 \\
+\bottomrule
+\end{tabular}
+}
+\vspace{0.55em}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.48\textwidth}
+\begin{block}{Seed disagreement vs. Base DoSSR}
+Solvable-box disagreement falls from 33.01\% to 23.65\% ($-9.36$ pp; 95\% CI $[-17.03,-2.18]$).\\[0.25em]
+The breakdown also shows more unanimous-wrong OCR ($+16.08$ pp) and empty OCR ($+6.64$ pp).\\[0.25em]
+All-10-seed exact correct remains $27.27\%$, equal to Base DoSSR.
+\end{block}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{block}{Recognition and image quality vs. Base}
+BoxErr changes by $+0.49$ pp (CI $[-0.33,+1.32]$, includes zero). CER rises by $+0.0136$ (CI $[+0.0022,+0.0261]$); LPIPS rises by $+0.0756$ (CI $[+0.0638,+0.0884]$).
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% Talk pacing: 1:30 (running total 19:15)
+\begin{frame}{Examples: gains are real, but not universal}
+\centering
+{\small Held-out win: ``sugar'' (seed 42)}\\[-1pt]
+{\scriptsize\bfseries\setlength{\tabcolsep}{0pt}%
+\begin{tabular}{@{}*{6}{>{\centering\arraybackslash}p{\dimexpr0.78\textwidth/6\relax}}@{}}
+HR & Bicubic & Base & LoRA 1 & LoRA 2 & LoRA 3
+\end{tabular}}\\[-1pt]
+\includegraphics[width=0.78\textwidth]{figures/01_heldout_win_sugar.png}\\[0.5em]
+{\small Failure example: ``22\%'' (seed 42)}\\[-1pt]
+{\scriptsize\bfseries\setlength{\tabcolsep}{0pt}%
+\begin{tabular}{@{}*{6}{>{\centering\arraybackslash}p{\dimexpr0.78\textwidth/6\relax}}@{}}
+HR & Bicubic & Base & LoRA 1 & LoRA 2 & LoRA 3
+\end{tabular}}\\[-1pt]
+\includegraphics[width=0.78\textwidth]{figures/04_heldout_fail_percent_22.png}\\[0.15em]
+{\scriptsize LoRA outputs shown at full residual scale 1.00; the main held-out tables use scale 0.75.}
+\end{frame}
+
+% Talk pacing: 0:45 (running total 20:00)
+\begin{frame}{Conclusions and limitations}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.48\textwidth}
+\textbf{What the results support}
+\begin{itemize}\small
+  \item On Real-CE, LoRA 3 lowers solvable BoxErr vs. matched LoRA 1/2 by $1.43/1.67$ pp at seed 231, and by $1.63$ pp vs. LoRA 2 at seed 777; paired CIs exclude zero.
+  \item The same comparisons reduce seed disagreement by $2.68/3.26$ pp at seed 231 and $1.23$ pp vs. LoRA 2 at seed 777.
+  \item Masks are training-only; inference still takes the LR image and uses five steps.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Limits and transfer}
+\begin{itemize}\small
+  \item Against Base DoSSR on RealSRVal, disagreement falls, while CER and LPIPS worsen; BoxErr is statistically similar.
+  \item The RealSRVal solvable cohort spans 20 scenes; some of its disagreement drop reflects unanimous-wrong and empty OCR.
+  \item OCR is an imperfect readability proxy: on Real-CE, the HR ceiling still has 65.78\% BoxErr over all annotated boxes.
+\end{itemize}
+\end{column}
+\end{columns}
+\vspace{0.45em}
+\begin{block}{Takeaway}
+Text-region consistency improves the controlled in-domain LoRA comparisons, but does not deliver uniform accuracy or perceptual-quality gains across datasets.
+\end{block}
+\end{frame}
+
+% References are a non-spoken backup slide.
+\begin{frame}{References}
+\small
+\begin{thebibliography}{9}
+\bibitem{cui2024dossr} Cui et al. ``Taming Diffusion Prior for Image Super-Resolution with Domain Shift SDEs.'' NeurIPS, 2024.
+\bibitem{hu2022lora} Hu et al. ``LoRA: Low-Rank Adaptation of Large Language Models.'' ICLR, 2022.
+\bibitem{ma2023realce} Ma et al. ``A Benchmark for Chinese-English Scene Text Image Super-Resolution.'' ICCV, 2023.
+\bibitem{cai2019realsr} Cai et al. ``Toward Real-World Single Image Super-Resolution: A New Benchmark and a New Model.'' ICCV, 2019.
+\bibitem{sun2024ccsr} Sun et al. ``Improving the Stability and Efficiency of Diffusion Models for Content Consistent Super-Resolution.'' arXiv:2401.00877, 2024.
+\bibitem{jiang2025pnfs} Jiang et al. ``Restabilizing Diffusion Models with Predictive Noise Fusion Strategy for Image Super-Resolution.'' AAAI, 2025.
+\bibitem{hu2025tadisr} Hu et al. ``Text-Aware Real-World Image Super-Resolution via Diffusion Model with Joint Segmentation Decoders.'' NeurIPS, 2025.
+\end{thebibliography}
+\end{frame}
+
+\begin{frame}[plain]
+\centering
+\vfill
+{\color{PrimaryBlue}\Huge\bfseries Thank you}\\[0.7em]
+{\Large Questions and discussion}
+\vfill
+\end{frame}
+
+\end{document}

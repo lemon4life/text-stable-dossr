@@ -9,4 +9,4 @@ Curated summary CSVs, whole-image metrics tables, and 10-seed text evaluation ta
 - **`results/phase2/`** — Phase-2 `lambda_cons` sweep, `cons_t_max=499` gating, and 2,000-step trajectory JSON (`phase2_2000step_curves_s231.json`).
 - **`results/phase3/`** — Final Phase-3 validation curves JSON (`phase3_val_curves_s231.json`), whole-patch metrics CSV (`phase3_val_whole_patch_means.csv`), and L4 VRAM/step-time cost table (`phase3_training_cost.csv`).
 
-*(Held-out Phase-3 and Phase-4 Track 1 & Track 2 (`CCSR-v2`) summary reports live in `docs/fact_sheets/` and [`docs/paper/main.pdf`](../docs/paper/main.pdf).)*
+*(Held-out Phase-3, Phase-4 Track 1 & Track 2 (`CCSR-v2`), and Phase-5 matched-scale / `seed=777` summary reports live in `docs/fact_sheets/` and [`docs/paper/main.pdf`](../docs/paper/main.pdf).)*

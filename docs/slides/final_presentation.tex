@@ -130,7 +130,7 @@ Does enforcing \textbf{cross-noise prediction consistency strictly inside text r
 \toprule
 Method & Core Mechanism & Inference Change & Difference from Ours \\
 \midrule
-CCSR~\cite{sun2024ccsr} & Non-uniform $t$ + GAN-tuned VAE decoder & 1--2 steps, modified decoder & Targets whole-image stability; no text loss \\
+CCSR~\cite{sun2024ccsr} & Non-uniform $t$ + GAN-tuned VAE decoder & 1--6 steps, modified decoder & Targets whole-image stability; no text loss \\
 PNFS~\cite{jiang2025pnfs} & Inference noise discrepancy predictor & Candidate noise fusion & Extra test-time module; image-wide scope \\
 TADiSR~\cite{hu2025tadisr} & LoRA + joint SR/text-seg decoder & Modified decoder, outputs mask & Architectural change + extra synthetic data \\
 \textbf{Ours (LoRA~3)} & Rank-8 LoRA + $t \le 499$ + $\mathcal{L}_{\text{cons}}^{\text{mask}}$ & \textbf{None} (5-step LR-only) & Isolates masked training consistency on DoSSR \\
@@ -200,7 +200,7 @@ x_t(\epsilon) &= \sqrt{\bar{\alpha}_t}\,x_{\text{rect}}(t) + \sqrt{1 - \bar{\alp
 \end{align*}
 \begin{itemize}\scriptsize
     \item On $t \in [500, 999]$: $1-\eta_t \equiv 0 \implies x_{\text{rect}}(t) = \hat{x}_{\text{LR}}$ carries \textbf{zero HR signal}.
-    \item 5-step \texttt{SpacedSampler} divides by $1-\eta_t$, visiting only $t \in \{499,399,299,200,100\}$.
+    \item 5-step \texttt{SpacedSampler} visits only $t \in \{499,399,299,200,100\}$ (never $t \ge 500$).
     \item Uniform $t \in [0,999]$ wastes $50\%$ of updates; sampling $t \sim \mathcal{U}\{0,\dots,499\}$ puts all $2{,}000$ updates on active $t$.
 \end{itemize}
 \end{column}
